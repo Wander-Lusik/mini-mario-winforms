@@ -15,6 +15,10 @@ namespace WindowsFormsApp1
         private readonly Random _rng = new Random();
         private double _lastFrameSeconds;
 
+        private bool _isFullscreen;
+        private FormBorderStyle _prevBorder = FormBorderStyle.Sizable;
+        private FormWindowState _prevState = FormWindowState.Normal;
+
         private float _px, _py, _vx, _vy, _respawnX, _respawnY;
         private const float Pw = 34f, Ph = 42f;
         private bool _onGround, _left, _right, _jumpHeld, _hasShield, _paused, _gameOver, _won, _campaignFinished;
@@ -58,16 +62,52 @@ namespace WindowsFormsApp1
             _timer.Start();
         }
 
+        private void Form1_Load(object sender, EventArgs e)
+        {
+        }
+
+        private void ToggleFullscreen()
+        {
+            _isFullscreen = !_isFullscreen;
+            if (_isFullscreen)
+            {
+                _prevBorder = FormBorderStyle;
+                _prevState = WindowState;
+                FormBorderStyle = FormBorderStyle.None;
+                WindowState = FormWindowState.Maximized;
+            }
+            else
+            {
+                FormBorderStyle = _prevBorder;
+                WindowState = _prevState;
+            }
+
+            BuildBackgroundCache();
+            Invalidate();
+        }
+
+        protected override void OnResize(EventArgs e)
+        {
+            base.OnResize(e);
+            if (ClientSize.Width > 0 && ClientSize.Height > 0)
+            {
+                BuildBackgroundCache();
+                Invalidate();
+            }
+        }
+
         private void BuildBackgroundCache()
         {
             _bgCache?.Dispose();
-            _bgCache = new Bitmap(Math.Max(1, ClientSize.Width), Math.Max(1, ClientSize.Height));
+            int w = Math.Max(1, ClientSize.Width);
+            int h = Math.Max(1, ClientSize.Height);
+            _bgCache = new Bitmap(w, h);
             using (var g = Graphics.FromImage(_bgCache))
             {
                 g.SmoothingMode = SmoothingMode.None;
                 g.Clear(Color.CornflowerBlue);
-                g.FillRectangle(_hillBackBrush, 0, 390, _bgCache.Width, 130);
-                g.FillRectangle(_hillFrontBrush, 0, 465, _bgCache.Width, 135);
+                g.FillRectangle(_hillBackBrush, 0, h * 0.65f, w, h * 0.21f);
+                g.FillRectangle(_hillFrontBrush, 0, h * 0.775f, w, h * 0.225f);
             }
         }
 
@@ -172,7 +212,7 @@ namespace WindowsFormsApp1
             if (_fpsTimer >= 1.0)
             {
                 _fps = (int)Math.Round(_frames / _fpsTimer);
-                _frames = _frames * 0; _fpsTimer = 0.0;
+                _frames = 0; _fpsTimer = 0.0;
                 Text = $"Mini Mario — Уровень {_currentLevel} | Рекорд: {GameProgress.BestScore} | FPS: {_fps}";
             }
 
@@ -301,7 +341,7 @@ namespace WindowsFormsApp1
             if (wasGround && !_onGround && _vy >= 0f) _coyoteTimer = 0.11f;
             if (_jumpBufferTimer > 0f && (_onGround || _coyoteTimer > 0f || _wallSlideSide != 0)) TryJump();
 
-            if (_py > ClientSize.Height + 80f)
+            if (_py > Math.Max(600f, ClientSize.Height + 80f))
             {
                 _lives--; TriggerShake(0.2f, 9f); GameAudio.PlayHit();
                 if (_lives <= 0) { _lives = 0; _gameOver = true; return; }
@@ -381,7 +421,7 @@ namespace WindowsFormsApp1
             base.OnPaint(e);
             var g = e.Graphics;
             g.SmoothingMode = SmoothingMode.None;
-            if (_bgCache != null) g.DrawImageUnscaled(_bgCache, 0, 0); else g.Clear(Color.CornflowerBlue);
+            if (_bgCache != null) g.DrawImage(_bgCache, ClientRectangle); else g.Clear(Color.CornflowerBlue);
 
             float sx = _shakeTimer > 0f ? (float)(_rng.NextDouble() * 2 - 1) * _shakeMagnitude : 0f;
             float sy = _shakeTimer > 0f ? (float)(_rng.NextDouble() * 2 - 1) * _shakeMagnitude : 0f;
@@ -425,9 +465,10 @@ namespace WindowsFormsApp1
             foreach (var pt in _particles) { _particleBrush.Color = pt.Color; g.FillRectangle(_particleBrush, pt.X, pt.Y, pt.Size, pt.Size); }
             g.Restore(state);
 
+            float barX = Math.Max(16f, (ClientSize.Width - 400f) * 0.5f);
             float progress = Math.Max(0f, Math.Min(1f, _px / Math.Max(1f, _level.Goal.X)));
-            g.FillRectangle(Brushes.DimGray, 200f, 10f, 400f, 8f);
-            g.FillRectangle(Brushes.LimeGreen, 200f, 10f, 400f * progress, 8f);
+            g.FillRectangle(Brushes.DimGray, barX, 10f, 400f, 8f);
+            g.FillRectangle(Brushes.LimeGreen, barX, 10f, 400f * progress, 8f);
 
             string buffs = (_hasShield ? " [ЩИТ]" : "") + (_starTimer > 0f ? $" [ЗВЕЗДА {_starTimer:0.0}s]" : "") + (_dashCooldown <= 0f ? " [DASH]" : "");
             g.DrawString($"Очки: {_score}  Рекорд: {GameProgress.BestScore}  Жизни: {_lives}  Секреты: {_secretCoins}/{_totalSecrets}{buffs}", _hudFont, Brushes.White, 14f, 22f);
@@ -449,18 +490,19 @@ namespace WindowsFormsApp1
             {
                 g.FillRectangle(_overlayBrush, 0, 0, ClientSize.Width, ClientSize.Height);
                 g.DrawString("ПАУЗА", _titleFont, Brushes.White, 335f, 180f);
-                g.DrawString("Enter / Space — Продолжить\nShift — Рывок   |   R — Рестарт\nM — В меню уровней", _hudFont, Brushes.Cyan, 240f, 245f);
+                g.DrawString("Enter / Space — Продолжить\nE — Рывок   |   F11 — Полный экран\nR — Рестарт   |   M — В меню уровней", _hudFont, Brushes.Cyan, 225f, 245f);
             }
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if (e.KeyCode == Keys.F11) { ToggleFullscreen(); e.Handled = true; return; }
             if (e.KeyCode == Keys.Escape && !_gameOver && !_won) { _paused = !_paused; _left = _right = _jumpHeld = false; _lastFrameSeconds = _stopwatch.Elapsed.TotalSeconds; Invalidate(); return; }
             if (_paused) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) { _paused = false; _lastFrameSeconds = _stopwatch.Elapsed.TotalSeconds; } else if (e.KeyCode == Keys.R) ResetLevel(_currentLevel); else if (e.KeyCode == Keys.M) Close(); return; }
             if (e.KeyCode == Keys.A || e.KeyCode == Keys.Left) _left = true;
             if (e.KeyCode == Keys.D || e.KeyCode == Keys.Right) _right = true;
-            if (e.KeyCode == Keys.ShiftKey) TryDash();
+            if (e.KeyCode == Keys.E) TryDash();
             if (e.KeyCode == Keys.Space && !_jumpHeld && !_gameOver && !_won) { _jumpBufferTimer = 0.12f; TryJump(); }
             if (e.KeyCode == Keys.R) ResetLevel(_currentLevel);
             if (e.KeyCode == Keys.N && _won && _currentLevel < 3) ResetLevel(_currentLevel + 1);
