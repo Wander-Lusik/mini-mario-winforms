@@ -36,7 +36,8 @@
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
             this.ClientSize = new System.Drawing.Size(800, 450);
             this.Name = "LevelSelectForm";
-            this.Text = "LevelSelectForm";            
+            this.Text = "LevelSelectForm";
+            this.Load += new System.EventHandler(this.LevelSelectForm_Load);
             this.ResumeLayout(false);
 
         }
