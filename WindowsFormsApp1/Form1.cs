@@ -10,6 +10,9 @@ namespace WindowsFormsApp1
     public partial class Form1 : Form
     {
         private const int TargetFps = 60;
+        private const float VirtualWidth = 800f;
+        private const float VirtualHeight = 600f;
+
         private readonly Timer _timer;
         private readonly Stopwatch _stopwatch = new Stopwatch();
         private readonly Random _rng = new Random();
@@ -66,6 +69,18 @@ namespace WindowsFormsApp1
         {
         }
 
+        private RectangleF GetViewportRect()
+        {
+            float cw = Math.Max(1f, ClientSize.Width);
+            float ch = Math.Max(1f, ClientSize.Height);
+            float scale = Math.Min(cw / VirtualWidth, ch / VirtualHeight);
+            float vw = VirtualWidth * scale;
+            float vh = VirtualHeight * scale;
+            float vx = (cw - vw) * 0.5f;
+            float vy = (ch - vh) * 0.5f;
+            return new RectangleF(vx, vy, vw, vh);
+        }
+
         private void ToggleFullscreen()
         {
             _isFullscreen = !_isFullscreen;
@@ -82,7 +97,6 @@ namespace WindowsFormsApp1
                 WindowState = _prevState;
             }
 
-            BuildBackgroundCache();
             Invalidate();
         }
 
@@ -91,7 +105,6 @@ namespace WindowsFormsApp1
             base.OnResize(e);
             if (ClientSize.Width > 0 && ClientSize.Height > 0)
             {
-                BuildBackgroundCache();
                 Invalidate();
             }
         }
@@ -99,15 +112,15 @@ namespace WindowsFormsApp1
         private void BuildBackgroundCache()
         {
             _bgCache?.Dispose();
-            int w = Math.Max(1, ClientSize.Width);
-            int h = Math.Max(1, ClientSize.Height);
+            int w = (int)VirtualWidth;
+            int h = (int)VirtualHeight;
             _bgCache = new Bitmap(w, h);
             using (var g = Graphics.FromImage(_bgCache))
             {
                 g.SmoothingMode = SmoothingMode.None;
                 g.Clear(Color.CornflowerBlue);
-                g.FillRectangle(_hillBackBrush, 0, h * 0.65f, w, h * 0.21f);
-                g.FillRectangle(_hillFrontBrush, 0, h * 0.775f, w, h * 0.225f);
+                g.FillRectangle(_hillBackBrush, 0, 390, w, 130);
+                g.FillRectangle(_hillFrontBrush, 0, 465, w, 135);
             }
         }
 
@@ -341,11 +354,11 @@ namespace WindowsFormsApp1
             if (wasGround && !_onGround && _vy >= 0f) _coyoteTimer = 0.11f;
             if (_jumpBufferTimer > 0f && (_onGround || _coyoteTimer > 0f || _wallSlideSide != 0)) TryJump();
 
-            if (_py > Math.Max(600f, ClientSize.Height + 80f))
+            if (_py > VirtualHeight + 80f)
             {
                 _lives--; TriggerShake(0.2f, 9f); GameAudio.PlayHit();
                 if (_lives <= 0) { _lives = 0; _gameOver = true; return; }
-                _px = _respawnX; _py = _respawnY; _vx = _vy = 0f; _cameraX = Math.Max(0f, _px - ClientSize.Width * 0.35f); _wallSlideSide = _lastWallSide = 0; _invulnTimer = 1.5f;
+                _px = _respawnX; _py = _respawnY; _vx = _vy = 0f; _cameraX = Math.Max(0f, _px - VirtualWidth * 0.35f); _wallSlideSide = _lastWallSide = 0; _invulnTimer = 1.5f;
                 return;
             }
 
@@ -412,7 +425,7 @@ namespace WindowsFormsApp1
                 SpawnParticles(_level.Goal.X + 20f, _level.Goal.Y + 30f, Color.Lime, 14, 5.5f);
             }
 
-            float targetCam = Math.Max(0f, _px - ClientSize.Width * 0.35f);
+            float targetCam = Math.Max(0f, _px - VirtualWidth * 0.35f);
             _cameraX += (targetCam - _cameraX) * (1f - (float)Math.Pow(0.88, step));
         }
 
@@ -420,15 +433,25 @@ namespace WindowsFormsApp1
         {
             base.OnPaint(e);
             var g = e.Graphics;
+            g.Clear(Color.Black);
+
+            RectangleF vp = GetViewportRect();
+            float scale = vp.Width / VirtualWidth;
+
+            var rootState = g.Save();
+            g.TranslateTransform(vp.X, vp.Y);
+            g.ScaleTransform(scale, scale);
+            g.IntersectClip(new RectangleF(0f, 0f, VirtualWidth, VirtualHeight));
+
             g.SmoothingMode = SmoothingMode.None;
-            if (_bgCache != null) g.DrawImage(_bgCache, ClientRectangle); else g.Clear(Color.CornflowerBlue);
+            if (_bgCache != null) g.DrawImageUnscaled(_bgCache, 0, 0); else g.Clear(Color.CornflowerBlue);
 
             float sx = _shakeTimer > 0f ? (float)(_rng.NextDouble() * 2 - 1) * _shakeMagnitude : 0f;
             float sy = _shakeTimer > 0f ? (float)(_rng.NextDouble() * 2 - 1) * _shakeMagnitude : 0f;
-            var state = g.Save();
+            var worldState = g.Save();
             g.TranslateTransform(-_cameraX + sx, sy);
 
-            float vl = _cameraX - 80f, vr = _cameraX + ClientSize.Width + 80f;
+            float vl = _cameraX - 80f, vr = _cameraX + VirtualWidth + 80f;
             foreach (var p in _level.Platforms) { if (p.Right < vl || p.Left > vr) continue; g.FillRectangle(Brushes.SaddleBrown, p); g.FillRectangle(Brushes.ForestGreen, p.X, p.Y, p.Width, 8f); }
             foreach (var cp in _level.CrumblePlatforms) { if (cp.Broken || cp.Rect.Right < vl || cp.Rect.Left > vr) continue; float jx = cp.Triggered ? (float)(_rng.NextDouble() * 4 - 2) : 0f; g.FillRectangle(Brushes.SandyBrown, cp.Rect.X + jx, cp.Rect.Y, cp.Rect.Width, cp.Rect.Height); }
             foreach (var mp in _level.MovingPlatforms) { if (mp.Rect.Right < vl || mp.Rect.Left > vr) continue; g.FillRectangle(Brushes.SlateGray, mp.Rect); g.FillRectangle(Brushes.LightSkyBlue, mp.Rect.X, mp.Rect.Y, mp.Rect.Width, 5f); }
@@ -463,35 +486,36 @@ namespace WindowsFormsApp1
             }
 
             foreach (var pt in _particles) { _particleBrush.Color = pt.Color; g.FillRectangle(_particleBrush, pt.X, pt.Y, pt.Size, pt.Size); }
-            g.Restore(state);
+            g.Restore(worldState);
 
-            float barX = Math.Max(16f, (ClientSize.Width - 400f) * 0.5f);
             float progress = Math.Max(0f, Math.Min(1f, _px / Math.Max(1f, _level.Goal.X)));
-            g.FillRectangle(Brushes.DimGray, barX, 10f, 400f, 8f);
-            g.FillRectangle(Brushes.LimeGreen, barX, 10f, 400f * progress, 8f);
+            g.FillRectangle(Brushes.DimGray, 200f, 10f, 400f, 8f);
+            g.FillRectangle(Brushes.LimeGreen, 200f, 10f, 400f * progress, 8f);
 
             string buffs = (_hasShield ? " [ЩИТ]" : "") + (_starTimer > 0f ? $" [ЗВЕЗДА {_starTimer:0.0}s]" : "") + (_dashCooldown <= 0f ? " [DASH]" : "");
             g.DrawString($"Очки: {_score}  Рекорд: {GameProgress.BestScore}  Жизни: {_lives}  Секреты: {_secretCoins}/{_totalSecrets}{buffs}", _hudFont, Brushes.White, 14f, 22f);
 
             if (_gameOver)
             {
-                g.FillRectangle(_overlayBrush, 0, 0, ClientSize.Width, ClientSize.Height);
+                g.FillRectangle(_overlayBrush, 0, 0, VirtualWidth, VirtualHeight);
                 g.DrawString("GAME OVER", _titleFont, Brushes.Yellow, 295f, 210f);
                 g.DrawString("R — Рестарт   |   M — В меню", _hudFont, Brushes.White, 250f, 270f);
             }
             else if (_won)
             {
-                g.FillRectangle(_overlayBrush, 0, 0, ClientSize.Width, ClientSize.Height);
+                g.FillRectangle(_overlayBrush, 0, 0, VirtualWidth, VirtualHeight);
                 g.DrawString(_campaignFinished ? "ИГРА ПРОЙДЕНА!" : $"УРОВЕНЬ {_currentLevel} ПРОЙДЕН!", _titleFont, Brushes.Lime, 220f, 195f);
                 g.DrawString($"Счёт: {_score}   Звёзды: {_secretCoins}/{_totalSecrets}", _hudFont, Brushes.Gold, 275f, 250f);
                 g.DrawString(_campaignFinished ? "R — Заново   |   M — В меню" : "N — Дальше   |   R — Рестарт   |   M — В меню", _hudFont, Brushes.White, 185f, 295f);
             }
             else if (_paused)
             {
-                g.FillRectangle(_overlayBrush, 0, 0, ClientSize.Width, ClientSize.Height);
+                g.FillRectangle(_overlayBrush, 0, 0, VirtualWidth, VirtualHeight);
                 g.DrawString("ПАУЗА", _titleFont, Brushes.White, 335f, 180f);
                 g.DrawString("Enter / Space — Продолжить\nE — Рывок   |   F11 — Полный экран\nR — Рестарт   |   M — В меню уровней", _hudFont, Brushes.Cyan, 225f, 245f);
             }
+
+            g.Restore(rootState);
         }
 
         protected override void OnKeyDown(KeyEventArgs e)
