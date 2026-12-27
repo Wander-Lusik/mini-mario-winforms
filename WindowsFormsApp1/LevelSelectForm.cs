@@ -13,7 +13,7 @@ namespace WindowsFormsApp1
         public LevelSelectForm()
         {
             Text = "Mini Mario — Выбор уровня";
-            ClientSize = new Size(640, 420);
+            ClientSize = new Size(660, 430);
             FormBorderStyle = FormBorderStyle.FixedDialog;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
@@ -21,62 +21,36 @@ namespace WindowsFormsApp1
 
             GameProgress.Load();
 
-            var title = new Label
+            Controls.Add(new Label
             {
                 Text = "MINI MARIO",
                 Font = new Font("Consolas", 28f, FontStyle.Bold),
                 ForeColor = Color.Gold,
                 AutoSize = true,
-                Location = new Point(205, 24)
-            };
-            Controls.Add(title);
+                Location = new Point(215, 22)
+            });
 
             _headerBestLabel = new Label
             {
-                Font = new Font("Consolas", 13f, FontStyle.Bold),
+                Font = new Font("Consolas", 12f, FontStyle.Bold),
                 ForeColor = Color.White,
                 AutoSize = true,
-                Location = new Point(195, 82)
+                Location = new Point(145, 80)
             };
             Controls.Add(_headerBestLabel);
 
             for (int i = 0; i < 3; i++)
             {
                 int levelNum = i + 1;
-                int x = 55 + i * 185;
-
-                var panel = new Panel
-                {
-                    Size = new Size(160, 175),
-                    Location = new Point(x, 135),
-                    BackColor = Color.FromArgb(46, 72, 118)
-                };
-
-                var btn = new Button
-                {
-                    Text = $"Уровень {levelNum}",
-                    Font = new Font("Consolas", 13f, FontStyle.Bold),
-                    Size = new Size(136, 54),
-                    Location = new Point(12, 16),
-                    FlatStyle = FlatStyle.Flat,
-                    Tag = levelNum
-                };
+                var panel = new Panel { Size = new Size(175, 195), Location = new Point(45 + i * 195, 130), BackColor = Color.FromArgb(46, 72, 118) };
+                var btn = new Button { Text = $"Уровень {levelNum}", Font = new Font("Consolas", 13f, FontStyle.Bold), Size = new Size(151, 52), Location = new Point(12, 14), FlatStyle = FlatStyle.Flat, Tag = levelNum };
                 btn.Click += LevelButton_Click;
+                var info = new Label { Font = new Font("Consolas", 10f), ForeColor = Color.LightGray, Size = new Size(151, 110), Location = new Point(12, 74), TextAlign = ContentAlignment.TopCenter };
                 panel.Controls.Add(btn);
-                _levelButtons[i] = btn;
-
-                var info = new Label
-                {
-                    Font = new Font("Consolas", 10f),
-                    ForeColor = Color.LightGray,
-                    Size = new Size(136, 86),
-                    Location = new Point(12, 80),
-                    TextAlign = ContentAlignment.TopCenter
-                };
                 panel.Controls.Add(info);
-                _levelInfoLabels[i] = info;
-
                 Controls.Add(panel);
+                _levelButtons[i] = btn;
+                _levelInfoLabels[i] = info;
             }
 
             var resetBtn = new Button
@@ -84,16 +58,12 @@ namespace WindowsFormsApp1
                 Text = "Сбросить прогресс",
                 Font = new Font("Consolas", 11f, FontStyle.Bold),
                 Size = new Size(210, 40),
-                Location = new Point(215, 342),
+                Location = new Point(225, 355),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.IndianRed,
                 ForeColor = Color.White
             };
-            resetBtn.Click += (s, e) =>
-            {
-                GameProgress.Reset();
-                RefreshUi();
-            };
+            resetBtn.Click += (s, e) => { GameProgress.Reset(); RefreshUi(); };
             Controls.Add(resetBtn);
 
             RefreshUi();
@@ -101,21 +71,22 @@ namespace WindowsFormsApp1
 
         private void RefreshUi()
         {
-            _headerBestLabel.Text = $"Общий рекорд: {GameProgress.BestScore}   |   Открыто: {GameProgress.UnlockedLevel}/3";
+            int totalStars = GameProgress.LevelStars[1] + GameProgress.LevelStars[2] + GameProgress.LevelStars[3];
+            _headerBestLabel.Text = $"Рекорд: {GameProgress.BestScore}  |  Открыто: {GameProgress.UnlockedLevel}/3  |  Звёзды: {totalStars}/9";
 
             for (int i = 0; i < 3; i++)
             {
-                int levelNum = i + 1;
-                bool unlocked = levelNum <= GameProgress.UnlockedLevel;
-                int best = GameProgress.LevelBests[levelNum];
+                int lvl = i + 1;
+                bool unlocked = lvl <= GameProgress.UnlockedLevel;
+                string stars = new string('★', GameProgress.LevelStars[lvl]) + new string('☆', 3 - GameProgress.LevelStars[lvl]);
+                string done = GameProgress.LevelCompleted[lvl] ? "ПРОЙДЕН" : (unlocked ? "Открыт" : "Закрыт");
 
                 _levelButtons[i].Enabled = unlocked;
                 _levelButtons[i].BackColor = unlocked ? Color.ForestGreen : Color.DimGray;
                 _levelButtons[i].ForeColor = unlocked ? Color.White : Color.DarkGray;
-
                 _levelInfoLabels[i].Text = unlocked
-                    ? $"Статус: Открыт\nРекорд: {best}"
-                    : "Статус: Закрыт\nПройди пред.";
+                    ? $"{done}\n{stars}\nРекорд: {GameProgress.LevelBests[lvl]}"
+                    : "Закрыт\n☆☆☆\nПройди пред.";
             }
         }
 
@@ -124,9 +95,7 @@ namespace WindowsFormsApp1
             int level = (int)((Button)sender).Tag;
             Hide();
             using (var game = new Form1(level))
-            {
                 game.ShowDialog(this);
-            }
             GameProgress.Load();
             RefreshUi();
             Show();

@@ -7,7 +7,9 @@ namespace WindowsFormsApp1
     {
         public static int BestScore { get; private set; }
         public static int UnlockedLevel { get; private set; } = 1;
-        public static int[] LevelBests { get; } = new int[4]; // индексы 1..3
+        public static int[] LevelBests { get; } = new int[4];
+        public static int[] LevelStars { get; } = new int[4];
+        public static bool[] LevelCompleted { get; } = new bool[4];
 
         private static string FilePath =>
             Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "mario_progress.txt");
@@ -17,7 +19,11 @@ namespace WindowsFormsApp1
             BestScore = 0;
             UnlockedLevel = 1;
             for (int i = 1; i <= 3; i++)
+            {
                 LevelBests[i] = 0;
+                LevelStars[i] = 0;
+                LevelCompleted[i] = false;
+            }
 
             try
             {
@@ -30,22 +36,46 @@ namespace WindowsFormsApp1
 
                 for (int i = 1; i <= 3; i++)
                 {
-                    if (lines.Length > i + 1 && int.TryParse(lines[i + 1], out int lvlBest))
-                        LevelBests[i] = Math.Max(0, lvlBest);
+                    int idx = 1 + i;
+                    if (lines.Length > idx && int.TryParse(lines[idx], out int b))
+                        LevelBests[i] = Math.Max(0, b);
+                }
+                for (int i = 1; i <= 3; i++)
+                {
+                    int idx = 4 + i;
+                    if (lines.Length > idx && int.TryParse(lines[idx], out int s))
+                        LevelStars[i] = Math.Max(0, Math.Min(3, s));
+                }
+                for (int i = 1; i <= 3; i++)
+                {
+                    int idx = 7 + i;
+                    if (lines.Length > idx && int.TryParse(lines[idx], out int c))
+                        LevelCompleted[i] = c != 0;
                 }
             }
             catch { }
         }
 
-        public static void RecordLevelScore(int level, int score, bool completed)
+        public static void RecordLevelScore(int level, int score, bool completed, int secretCoins, int totalSecrets)
         {
             level = Math.Max(1, Math.Min(3, level));
             if (score > LevelBests[level])
                 LevelBests[level] = score;
             if (score > BestScore)
                 BestScore = score;
-            if (completed && level < 3 && UnlockedLevel < level + 1)
-                UnlockedLevel = level + 1;
+
+            if (completed)
+            {
+                LevelCompleted[level] = true;
+                int stars = 1;
+                if (totalSecrets > 0 && secretCoins >= Math.Max(1, (int)Math.Ceiling(totalSecrets * 0.66))) stars = 2;
+                if (totalSecrets > 0 && secretCoins >= totalSecrets) stars = 3;
+                if (stars > LevelStars[level])
+                    LevelStars[level] = stars;
+
+                if (level < 3 && UnlockedLevel < level + 1)
+                    UnlockedLevel = level + 1;
+            }
 
             Save();
         }
@@ -55,7 +85,11 @@ namespace WindowsFormsApp1
             BestScore = 0;
             UnlockedLevel = 1;
             for (int i = 1; i <= 3; i++)
+            {
                 LevelBests[i] = 0;
+                LevelStars[i] = 0;
+                LevelCompleted[i] = false;
+            }
             Save();
         }
 
@@ -67,9 +101,11 @@ namespace WindowsFormsApp1
                 {
                     BestScore.ToString(),
                     UnlockedLevel.ToString(),
-                    LevelBests[1].ToString(),
-                    LevelBests[2].ToString(),
-                    LevelBests[3].ToString()
+                    LevelBests[1].ToString(), LevelBests[2].ToString(), LevelBests[3].ToString(),
+                    LevelStars[1].ToString(), LevelStars[2].ToString(), LevelStars[3].ToString(),
+                    LevelCompleted[1] ? "1" : "0",
+                    LevelCompleted[2] ? "1" : "0",
+                    LevelCompleted[3] ? "1" : "0"
                 });
             }
             catch { }

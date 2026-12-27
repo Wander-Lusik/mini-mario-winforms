@@ -52,7 +52,9 @@
     <Compile Include="Form1.Designer.cs">
       <DependentUpon>Form1.cs</DependentUpon>
     </Compile>
+    <Compile Include="GameAudio.cs" />
     <Compile Include="GameProgress.cs" />
+    <Compile Include="LevelData.cs" />
     <Compile Include="LevelSelectForm.cs">
       <SubType>Form</SubType>
     </Compile>
