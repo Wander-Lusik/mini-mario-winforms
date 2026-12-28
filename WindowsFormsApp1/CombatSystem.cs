@@ -1,50 +1,84 @@
 ﻿using System;
+using System.Reflection;
 
 namespace WindowsFormsApp1
 {
     public static class CombatSystem
     {
-        // Базовый урон ближнего боя с учётом прокачки Адреналина и бафов
         public static int GetMeleeDamage(bool starActive, bool fortifyActive, bool parryWindowActive)
         {
-            float dmg = 12f;
-            dmg += GameProgress.AdrenalineRank * 6f; // +6 за ранг адреналина
+            int baseDmg = 24;
+            int rankBonus = ReadProgressInt("WeaponRank", "WeaponTier", "AttackRank", "SwordTier") * 6;
+            int flatBonus = ReadProgressInt("UpgradeDamage", "DamageBonus", "BonusDamage", "AttackBonus")
+                            + HeroProgression.BonusMeleeDamage;
 
-            if (fortifyActive) dmg *= 1.25f;       // +25% в стойкости
-            if (parryWindowActive) dmg *= 1.45f;   // контр-окно
-            if (starActive) dmg *= 2.0f;          // звезда
+            float mult = 1f;
+            mult += ReadProgressInt("WeaponRank", "WeaponTier", "AttackRank", "SwordTier") * 0.16f;
+            mult += ReadProgressInt("UpgradeLevel", "AttackLevel") * 0.08f;
 
-            return Math.Max(1, (int)Math.Round(dmg));
+            if (fortifyActive) mult += 0.25f;
+            if (starActive) mult += 0.35f;
+            if (parryWindowActive) mult += 0.30f;
+
+            return Math.Max(1, (int)Math.Round((baseDmg + rankBonus + flatBonus) * mult));
         }
 
-        // Урон рывка (если есть ранг Шипов — бьёт, иначе 0)
-        public static int GetDashDamage(bool starActive)
-        {
-            if (GameProgress.DashThornsRank <= 0 && !starActive)
-                return 0;
-
-            float dmg = GameProgress.DashThornsRank * 8f;
-            if (starActive) dmg += 15f;
-            return Math.Max(1, (int)Math.Round(dmg));
-        }
-
-        // Урон выстрела [F]
         public static int GetFireballDamage(bool fortifyActive)
         {
-            float dmg = 20f + GameProgress.AdrenalineRank * 4f;
-            if (fortifyActive) dmg *= 1.2f;
-            return Math.Max(1, (int)Math.Round(dmg));
+            int baseDmg = 32;
+            int rankBonus = ReadProgressInt("WeaponRank", "WeaponTier", "AttackRank", "SwordTier") * 5;
+            int flatBonus = ReadProgressInt("UpgradeDamage", "DamageBonus", "BonusDamage", "FireballBonus")
+                            + HeroProgression.BonusFireballDamage;
+
+            float mult = 1f;
+            mult += ReadProgressInt("WeaponRank", "WeaponTier", "AttackRank", "SwordTier") * 0.14f;
+            if (fortifyActive) mult += 0.25f;
+
+            return Math.Max(1, (int)Math.Round((baseDmg + rankBonus + flatBonus) * mult));
         }
 
-        // Входящий урон по игроку с учётом Брони, Стойкости и Щита
-        public static int ComputeIncomingDamage(int rawDamage, bool fortifyActive, bool starActive, bool dashing)
+        public static int GetDashDamage(bool starActive)
         {
-            if (starActive || dashing) return 0;
+            int baseDmg = starActive ? 28 : 14;
+            int rankBonus = ReadProgressInt("WeaponRank", "WeaponTier", "AttackRank", "SwordTier") * 4;
+            float mult = 1f + ReadProgressInt("ArmorRank", "ArmorTier") * 0.10f;
 
-            float mul = GameProgress.ArmorDamageMultiplier; // уже учитывает -12%/ранг
-            if (fortifyActive) mul *= 0.5f;
+            if (starActive) mult += 0.30f;
 
-            return Math.Max(1, (int)Math.Round(rawDamage * mul));
+            return Math.Max(1, (int)Math.Round((baseDmg + rankBonus) * mult));
+        }
+
+        public static int ComputeIncomingDamage(int baseDamage, bool fortifyActive, bool starActive, bool dashActive)
+        {
+            if (starActive || dashActive) return 0;
+
+            int armorRank = Math.Max(0, GameProgress.ArmorRank);
+            float armorReduction = Math.Min(0.75f, armorRank * 0.12f);
+            float mult = 1f - armorReduction;
+
+            if (fortifyActive) mult *= 0.65f;
+
+            return Math.Max(1, (int)Math.Round(baseDamage * mult));
+        }
+
+        private static int ReadProgressInt(params string[] memberNames)
+        {
+            Type t = typeof(GameProgress);
+            const BindingFlags flags = BindingFlags.Public | BindingFlags.Static;
+
+            for (int i = 0; i < memberNames.Length; i++)
+            {
+                string name = memberNames[i];
+                PropertyInfo prop = t.GetProperty(name, flags);
+                if (prop != null && prop.PropertyType == typeof(int))
+                    return (int)prop.GetValue(null);
+
+                FieldInfo field = t.GetField(name, flags);
+                if (field != null && field.FieldType == typeof(int))
+                    return (int)field.GetValue(null);
+            }
+
+            return 0;
         }
     }
 }

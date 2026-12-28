@@ -44,11 +44,17 @@ namespace WindowsFormsApp1
 
     public struct Enemy
     {
+        public int PatrolDir;
+        public float StateTimer;
+        public float AttackCooldown;
+        public bool IsWindingUp;
+        public float DashVx;
+
         public RectangleF Rect;
         public float HomeX, HomeY;
         public float MinX, MaxX, SpeedX;
         public float AggroRange;
-        public int Hp, MaxHp, CoinReward;
+        public int Hp, MaxHp, CoinReward, XpReward;
         public bool Alive, Hopper, Shooter, Flyer, Aggroed;
         public float HopTimer, ShootTimer, HurtTimer;
         public float FlyBaseY, FlyAmp, FlySpeed, FlyPhase;
@@ -139,6 +145,32 @@ namespace WindowsFormsApp1
             };
 
             DeadCellsLevelGenerator.Build(level, def);
+            worldLength = def.Goal.X;
+
+            float hpScale = 1f + (level - 1) * 0.22f;
+            for (int i = 0; i < def.Enemies.Count; i++)
+            {
+                var en = def.Enemies[i];
+
+                int baseMaxHp = Math.Max(1, en.MaxHp > 0 ? en.MaxHp : en.Hp);
+                int scaledMaxHp = Math.Max(baseMaxHp + (level - 1) * 4, (int)Math.Round(baseMaxHp * hpScale));
+                en.MaxHp = scaledMaxHp;
+                en.Hp = scaledMaxHp;
+
+                int baseCoins = Math.Max(1, en.CoinReward);
+                en.CoinReward = baseCoins + (level - 1) / 2;
+
+                en.XpReward = (en.Flyer ? 32 : (en.Shooter ? 28 : 22)) + (level - 1) * 6;
+
+                def.Enemies[i] = en;
+            }
+
+            if (def.HasBoss && def.BossMaxHp > 0)
+            {
+                int scaledBossHp = Math.Max(def.BossMaxHp, (int)Math.Round(def.BossMaxHp * (1f + (level - 1) * 0.18f)));
+                def.BossMaxHp = scaledBossHp;
+                def.BossHp = scaledBossHp;
+            }
 
             PropKind propKind = level <= 3 ? PropKind.Tree : (level <= 7 ? PropKind.Pillar : PropKind.Arch);
             for (float px = 140f; px < worldLength - 120f; px += 340f)

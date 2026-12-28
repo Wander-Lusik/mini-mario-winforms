@@ -30,6 +30,7 @@ namespace WindowsFormsApp1
         private readonly Font _headerFont = new Font("Georgia", 28f, FontStyle.Bold, GraphicsUnit.Pixel);
         private readonly Font _titleFont = new Font("Georgia", 19f, FontStyle.Bold, GraphicsUnit.Pixel);
         private readonly Font _descFont = new Font("Consolas", 13f, FontStyle.Bold, GraphicsUnit.Pixel);
+        private readonly Font _lockFont = new Font("Consolas", 12f, FontStyle.Bold, GraphicsUnit.Pixel);
         private readonly Font _btnFont = new Font("Georgia", 15f, FontStyle.Bold, GraphicsUnit.Pixel);
 
         private readonly Pen _borderPen = new Pen(Color.FromArgb(18, 14, 16), 2.5f);
@@ -37,7 +38,11 @@ namespace WindowsFormsApp1
         private readonly SolidBrush _bgBrush = new SolidBrush(Color.FromArgb(16, 14, 22));
         private readonly SolidBrush _panelBrush = new SolidBrush(Color.FromArgb(46, 37, 34));
         private readonly SolidBrush _cardBrush = new SolidBrush(Color.FromArgb(56, 45, 41));
+        private readonly SolidBrush _lockedCardBrush = new SolidBrush(Color.FromArgb(34, 29, 29));
+        private readonly SolidBrush _lockedBtnBrush = new SolidBrush(Color.FromArgb(62, 58, 64));
         private readonly SolidBrush _textBrush = new SolidBrush(Color.FromArgb(238, 232, 224));
+        private readonly SolidBrush _mutedBrush = new SolidBrush(Color.FromArgb(155, 150, 155));
+        private readonly SolidBrush _warnBrush = new SolidBrush(Color.FromArgb(255, 130, 120));
         private readonly SolidBrush _goldBrush = new SolidBrush(Color.Gold);
         private readonly SolidBrush _glowBrush = new SolidBrush(Color.FromArgb(68, 224, 210));
 
@@ -63,6 +68,12 @@ namespace WindowsFormsApp1
 
         protected override void OnPaintBackground(PaintEventArgs e)
         {
+        }
+
+        private static bool IsCardUnlocked(WorldCard card, out int requiredHeroLevel)
+        {
+            requiredHeroLevel = HeroProgression.RequiredHeroLevelForStage(card.StartLevel);
+            return HeroProgression.Level >= requiredHeroLevel;
         }
 
         private void BuildCards()
@@ -109,8 +120,9 @@ namespace WindowsFormsApp1
             for (int i = 0; i < _cards.Count; i++)
             {
                 var c = _cards[i];
-                c.Hovered = c.Rect.Contains(pt);
-                c.BtnHovered = c.BtnRect.Contains(pt);
+                bool unlocked = IsCardUnlocked(c, out _);
+                c.Hovered = unlocked && c.Rect.Contains(pt);
+                c.BtnHovered = unlocked && c.BtnRect.Contains(pt);
                 if (c.Hovered || c.BtnHovered) hover = true;
             }
             _backHovered = _backRect.Contains(pt);
@@ -131,6 +143,7 @@ namespace WindowsFormsApp1
             for (int i = 0; i < _cards.Count; i++)
             {
                 var c = _cards[i];
+                if (!IsCardUnlocked(c, out _)) continue;
                 if (c.BtnRect.Contains(pt) || c.Rect.Contains(pt))
                 {
                     SelectedLevel = c.StartLevel;
@@ -163,7 +176,7 @@ namespace WindowsFormsApp1
             g.FillRectangle(_panelBrush, 110f, 28f, VirtualW - 220f, 76f);
             g.DrawRectangle(_borderPen, 110f, 28f, VirtualW - 220f, 76f);
 
-            string title = "ВЫБОР ЛОКАЦИИ (10 УРОВНЕЙ)";
+            string title = $"ВЫБОР ЛОКАЦИИ (LVL {HeroProgression.Level}/{HeroProgression.MaxHeroLevel})";
             var tsz = g.MeasureString(title, _headerFont);
             g.DrawString(title, _headerFont, _goldBrush, (VirtualW - tsz.Width) * 0.5f, 48f);
 
@@ -171,26 +184,40 @@ namespace WindowsFormsApp1
             {
                 var c = _cards[i];
                 var r = c.Rect;
+                bool unlocked = IsCardUnlocked(c, out int reqLvl);
 
-                if (c.Hovered) g.DrawRectangle(_glowPen, r.X - 2f, r.Y - 2f, r.Width + 4f, r.Height + 4f);
-                g.FillRectangle(_cardBrush, r);
+                if (unlocked && c.Hovered) g.DrawRectangle(_glowPen, r.X - 2f, r.Y - 2f, r.Width + 4f, r.Height + 4f);
+                g.FillRectangle(unlocked ? _cardBrush : _lockedCardBrush, r);
                 g.DrawRectangle(_borderPen, r.X, r.Y, r.Width, r.Height);
 
-                using (var ab = new SolidBrush(c.Accent))
+                Color accent = unlocked ? c.Accent : Color.FromArgb(95, 90, 100);
+                using (var ab = new SolidBrush(accent))
                     g.FillRectangle(ab, r.X, r.Y, 10f, r.Height);
 
-                g.DrawString(c.Name, _titleFont, _textBrush, r.X + 26f, r.Y + 20f);
-                g.DrawString(c.Desc, _descFont, _textBrush, r.X + 26f, r.Y + 58f);
+                g.DrawString(c.Name, _titleFont, unlocked ? _textBrush : _mutedBrush, r.X + 26f, r.Y + 18f);
+                g.DrawString(c.Desc, _descFont, unlocked ? _textBrush : _mutedBrush, r.X + 26f, r.Y + 52f);
+
+                if (!unlocked)
+                {
+                    g.DrawString($"Недостаточный уровень — откроется на LVL {reqLvl}", _lockFont, _warnBrush, r.X + 26f, r.Y + 76f);
+                }
 
                 var br = c.BtnRect;
-                if (c.BtnHovered) g.DrawRectangle(_glowPen, br.X - 2f, br.Y - 2f, br.Width + 4f, br.Height + 4f);
-                using (var btnBrush = new SolidBrush(c.Accent))
-                    g.FillRectangle(btnBrush, br);
+                if (unlocked && c.BtnHovered) g.DrawRectangle(_glowPen, br.X - 2f, br.Y - 2f, br.Width + 4f, br.Height + 4f);
+                if (unlocked)
+                {
+                    using (var btnBrush = new SolidBrush(c.Accent))
+                        g.FillRectangle(btnBrush, br);
+                }
+                else
+                {
+                    g.FillRectangle(_lockedBtnBrush, br);
+                }
                 g.DrawRectangle(_borderPen, br.X, br.Y, br.Width, br.Height);
 
-                string btxt = $"Старт ({c.StartLevel})";
+                string btxt = unlocked ? $"Старт ({c.StartLevel})" : $"LVL {reqLvl}";
                 var bsz = g.MeasureString(btxt, _btnFont);
-                g.DrawString(btxt, _btnFont, _textBrush, br.X + (br.Width - bsz.Width) * 0.5f, br.Y + 16f);
+                g.DrawString(btxt, _btnFont, unlocked ? _textBrush : _mutedBrush, br.X + (br.Width - bsz.Width) * 0.5f, br.Y + 16f);
             }
 
             if (_backHovered) g.DrawRectangle(_glowPen, _backRect.X - 2f, _backRect.Y - 2f, _backRect.Width + 4f, _backRect.Height + 4f);
@@ -204,10 +231,24 @@ namespace WindowsFormsApp1
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            _headerFont.Dispose(); _titleFont.Dispose(); _descFont.Dispose(); _btnFont.Dispose();
+            _headerFont.Dispose(); _titleFont.Dispose(); _descFont.Dispose(); _lockFont.Dispose(); _btnFont.Dispose();
             _borderPen.Dispose(); _glowPen.Dispose(); _bgBrush.Dispose(); _panelBrush.Dispose();
-            _cardBrush.Dispose(); _textBrush.Dispose(); _goldBrush.Dispose(); _glowBrush.Dispose();
+            _cardBrush.Dispose(); _lockedCardBrush.Dispose(); _lockedBtnBrush.Dispose();
+            _textBrush.Dispose(); _mutedBrush.Dispose(); _warnBrush.Dispose(); _goldBrush.Dispose(); _glowBrush.Dispose();
             base.OnFormClosed(e);
+        }
+
+        private void InitializeComponent()
+        {
+            this.SuspendLayout();
+            this.ClientSize = new System.Drawing.Size(282, 253);
+            this.Name = "WorldMapForm";
+            this.Load += new System.EventHandler(this.WorldMapForm_Load);
+            this.ResumeLayout(false);
+        }
+
+        private void WorldMapForm_Load(object sender, EventArgs e)
+        {
         }
     }
 }

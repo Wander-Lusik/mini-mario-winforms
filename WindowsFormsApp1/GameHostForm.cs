@@ -79,6 +79,7 @@ namespace WindowsFormsApp1
 
         private const int MaxLevels = GameProgress.MaxLevels;
         private const int MaxHp = 100;
+        private int CurrentMaxHp => MaxHp + HeroProgression.BonusMaxHp;
         private const float Pw = 34f, Ph = 42f;
         private const float ShieldDuration = 4.5f;
         private const float FortifyDuration = 8.0f;
@@ -106,16 +107,17 @@ namespace WindowsFormsApp1
         private readonly List<PauseButton> _pauseButtons = new List<PauseButton>();
         private readonly List<EndButton> _endButtons = new List<EndButton>();
 
-        // Топ-даун лобби (Soul Knight style)
         private readonly LobbyTopDownRenderer _lobbyRenderer = new LobbyTopDownRenderer();
+        private readonly RectangleF _tavernZone = new RectangleF(38f, 195f, 64f, 64f);
         private bool _up, _down;
         private int _lobbyFacingY = 1;
         private float _lobbyDummyHurtTimer;
         private int _lobbyDummyHits;
         private string _lobbyPrompt = "";
-        private int _lobbyInteractId; // 0=none, 1=shop, 2=map, 3=portal
+        private int _lobbyInteractId;
 
-        // Состояние боя
+        private float _cameraY;
+
         private LevelDefinition _level;
         private readonly List<Projectile> _projectiles = new List<Projectile>();
         private readonly List<Projectile> _playerProjectiles = new List<Projectile>();
@@ -128,7 +130,6 @@ namespace WindowsFormsApp1
         private float _dashTimer, _dashCooldown, _dashDir;
         private float _attackTimer, _attackCooldown, _parryWindowTimer;
 
-        // Палитра в стиле MainMenuForm
         private readonly Color _woodTop = Color.FromArgb(76, 53, 42);
         private readonly Color _woodHoverTop = Color.FromArgb(105, 77, 55);
         private readonly Color _woodBot = Color.FromArgb(29, 23, 22);
@@ -138,7 +139,6 @@ namespace WindowsFormsApp1
         private readonly Color _ironDark = Color.FromArgb(36, 40, 48);
         private readonly Color _accentGlow = Color.FromArgb(68, 224, 210);
 
-        // Кисти и шрифты
         private readonly Font _menuTitleFont = new Font("Georgia", 25f, FontStyle.Bold, GraphicsUnit.Pixel);
         private readonly Font _menuBtnFont = new Font("Georgia", 20f, FontStyle.Bold, GraphicsUnit.Pixel);
         private readonly Font _headerFont = new Font("Georgia", 30f, FontStyle.Bold, GraphicsUnit.Pixel);
@@ -182,6 +182,7 @@ namespace WindowsFormsApp1
                 0f);
 
             GameProgress.Load();
+            HeroProgression.Load();
             GameSettings.Load();
             SetBackgroundTheme(1);
 
@@ -197,9 +198,7 @@ namespace WindowsFormsApp1
             _timer.Start();
         }
 
-        protected override void OnPaintBackground(PaintEventArgs e)
-        {
-        }
+        protected override void OnPaintBackground(PaintEventArgs e) { }
 
         protected override void OnLoad(EventArgs e)
         {
@@ -246,10 +245,23 @@ namespace WindowsFormsApp1
 
             if (child is WorldMapForm wm && res == DialogResult.OK && wm.SelectedLevel > 0)
             {
-                StartLevel(wm.SelectedLevel);
+                if (HeroProgression.CanPlayStage(wm.SelectedLevel))
+                    StartLevel(wm.SelectedLevel);
                 return;
             }
 
+            _left = _right = _up = _down = _jumpHeld = false;
+            _lastTime = _sw.Elapsed.TotalSeconds;
+            RefreshLevelTiles();
+            Invalidate();
+        }
+
+        private void OpenTavern()
+        {
+            using (var tavern = new TavernForm())
+            {
+                tavern.ShowDialog(this);
+            }
             _left = _right = _up = _down = _jumpHeld = false;
             _lastTime = _sw.Elapsed.TotalSeconds;
             RefreshLevelTiles();
@@ -404,7 +416,7 @@ namespace WindowsFormsApp1
             {
                 var t = _levelTiles[i];
                 int lvl = t.Level;
-                t.Unlocked = lvl <= GameProgress.UnlockedLevel;
+                t.Unlocked = lvl <= GameProgress.UnlockedLevel && HeroProgression.CanPlayStage(lvl);
                 t.Completed = GameProgress.LevelCompleted[lvl];
                 t.Stars = GameProgress.LevelStars[lvl];
                 t.Best = GameProgress.LevelBestScores[lvl];
@@ -415,6 +427,7 @@ namespace WindowsFormsApp1
         {
             if (MessageBox.Show("Сбросить весь прогресс, монеты и улучшения?", "Подтверждение", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             GameProgress.Reset();
+            HeroProgression.Reset();
             RefreshLevelTiles();
         }
 
@@ -438,8 +451,11 @@ namespace WindowsFormsApp1
                 Rect = new RectangleF(x, startY + 0 * (h + gap), w, h),
                 OnClick = () =>
                 {
-                    if (_won && !_campaignFinished && _currentLevel < MaxLevels) StartLevel(_currentLevel + 1);
-                    else EnterLobby();
+                    int next = _currentLevel + 1;
+                    if (_won && !_campaignFinished && next <= MaxLevels && HeroProgression.CanPlayStage(next))
+                        StartLevel(next);
+                    else
+                        EnterLobby();
                 }
             });
             _endButtons.Add(new EndButton { Text = "РЕСТАРТ", Rect = new RectangleF(x, startY + 1 * (h + gap), w, h), OnClick = () => StartLevel(_currentLevel) });
@@ -467,7 +483,11 @@ namespace WindowsFormsApp1
 
         private void StartLevel(int level)
         {
-            _currentLevel = Math.Max(1, Math.Min(MaxLevels, level));
+            int clamped = Math.Max(1, Math.Min(MaxLevels, level));
+            if (!HeroProgression.CanPlayStage(clamped))
+                return;
+
+            _currentLevel = clamped;
             _level = LevelData.CreateExtended(_currentLevel);
             SetBackgroundTheme(_currentLevel);
 
@@ -479,9 +499,10 @@ namespace WindowsFormsApp1
             _px = _respawnX; _py = _respawnY;
             _vx = _vy = _cameraX = _shakeTimer = _invulnTimer = _starTimer = _shieldTimer = _fortifyTimer = _rallyTimer = _hitStopTimer = _dashTimer = _dashCooldown = _attackTimer = _attackCooldown = _parryWindowTimer = 0f;
             _onGround = _hasShield = _paused = _gameOver = _won = _campaignFinished = false;
-            _facing = 1; _score = 0; _hp = MaxHp; _rallyHp = 0; _comboCount = 0; _secretCoins = 0; _totalSecrets = 0;
+            _facing = 1; _score = 0; _hp = CurrentMaxHp; _rallyHp = 0; _comboCount = 0; _secretCoins = 0; _totalSecrets = 0;
             foreach (var c in _level.Coins) if (c.Secret) _totalSecrets++;
 
+            _cameraY = 0f;
             _mode = ScreenMode.Playing;
             _lastTime = _sw.Elapsed.TotalSeconds;
             Invalidate();
@@ -500,20 +521,13 @@ namespace WindowsFormsApp1
         private void InitializeComponent()
         {
             this.SuspendLayout();
-            // 
-            // GameHostForm
-            // 
             this.ClientSize = new System.Drawing.Size(282, 253);
             this.Name = "GameHostForm";
             this.Load += new System.EventHandler(this.GameHostForm_Load);
             this.ResumeLayout(false);
-
         }
 
-        private void GameHostForm_Load(object sender, EventArgs e)
-        {
-
-        }
+        private void GameHostForm_Load(object sender, EventArgs e) { }
 
         private PointF ScreenToVirtual(Point p, float vwBase, float vhBase)
         {
@@ -545,8 +559,8 @@ namespace WindowsFormsApp1
 
         private void TriggerRallyHeal(int amount = 10)
         {
-            if (_rallyHp <= 0 || _hp >= MaxHp) return;
-            int heal = Math.Min(amount, Math.Min(_rallyHp, MaxHp - _hp));
+            if (_rallyHp <= 0 || _hp >= CurrentMaxHp) return;
+            int heal = Math.Min(amount, Math.Min(_rallyHp, CurrentMaxHp - _hp));
             _hp += heal;
             _rallyHp -= heal;
             SpawnParticles(_px + Pw * 0.5f, _py + Ph * 0.5f, Color.LimeGreen, 8, 3f);
@@ -593,6 +607,17 @@ namespace WindowsFormsApp1
                 int reward = Math.Max(1, en.CoinReward) + GameProgress.CoinBonusPerPickup;
                 GameProgress.AddCoins(reward);
                 _score += (en.Flyer ? 65 : 50) + _comboCount * 10;
+
+                int xpGain = Math.Max(5, en.XpReward);
+                if (HeroProgression.AddXp(xpGain))
+                {
+                    _hp = CurrentMaxHp;
+                    _rallyHp = 0;
+                    _score += 150;
+                    SpawnParticles(_px + Pw * 0.5f, _py + Ph * 0.5f, Color.Aqua, 22, 6f);
+                    PlaySound(GameAudio.PlayWin);
+                }
+
                 TriggerRallyHeal(fromDashThorns ? 16 : 12);
                 SpawnParticles(en.Rect.X + 19f, en.Rect.Y + 19f, Color.Gold, 12, 4.8f);
                 PlaySound(GameAudio.PlayCoin);
@@ -696,6 +721,14 @@ namespace WindowsFormsApp1
             _py += _vy * step;
             _lobbyRenderer.ClampPosition(ref _px, ref _py, LobbyPw, LobbyPh);
 
+            var playerRect = new RectangleF(_px, _py, LobbyPw, LobbyPh);
+            if (playerRect.IntersectsWith(_tavernZone))
+            {
+                _lobbyInteractId = 4;
+                _lobbyPrompt = "[F / Enter] ТАВЕРНА";
+                return;
+            }
+
             _lobbyInteractId = _lobbyRenderer.DetectInteractZone(_px, _py, LobbyPw, LobbyPh);
             switch (_lobbyInteractId)
             {
@@ -706,7 +739,10 @@ namespace WindowsFormsApp1
                     _lobbyPrompt = "[F / Enter] MAP";
                     break;
                 case 3:
-                    _lobbyPrompt = $"[F / Enter] RUN LV.{GameProgress.UnlockedLevel}";
+                    int stage = GameProgress.UnlockedLevel;
+                    _lobbyPrompt = HeroProgression.CanPlayStage(stage)
+                        ? $"[F / Enter] RUN LV.{stage}"
+                        : $"НЕДОСТАТОЧНЫЙ УРОВЕНЬ (LVL {HeroProgression.RequiredHeroLevelForStage(stage)})";
                     break;
                 default:
                     _lobbyPrompt = "";
@@ -754,8 +790,21 @@ namespace WindowsFormsApp1
             }
             else if (_lobbyInteractId == 3)
             {
+                int targetStage = GameProgress.UnlockedLevel;
+                if (HeroProgression.CanPlayStage(targetStage))
+                {
+                    PlaySound(GameAudio.PlayCoin);
+                    StartLevel(targetStage);
+                }
+                else
+                {
+                    PlaySound(GameAudio.PlayHit);
+                }
+            }
+            else if (_lobbyInteractId == 4)
+            {
                 PlaySound(GameAudio.PlayCoin);
-                StartLevel(GameProgress.UnlockedLevel);
+                OpenTavern();
             }
         }
 
@@ -911,33 +960,111 @@ namespace WindowsFormsApp1
             {
                 var en = _level.Enemies[i];
                 if (!en.Alive) continue;
+
                 if (en.HurtTimer > 0f) en.HurtTimer = Math.Max(0f, en.HurtTimer - dt);
-                float dx = (_px + Pw * 0.5f) - (en.Rect.X + en.Rect.Width * 0.5f);
-                float dy = (_py + Ph * 0.5f) - (en.Rect.Y + en.Rect.Height * 0.5f);
+                if (en.AttackCooldown > 0f) en.AttackCooldown = Math.Max(0f, en.AttackCooldown - dt);
+
+                float ex = en.Rect.X + en.Rect.Width * 0.5f;
+                float ey = en.Rect.Y + en.Rect.Height * 0.5f;
+                float dx = (_px + Pw * 0.5f) - ex;
+                float dy = (_py + Ph * 0.5f) - ey;
                 float dist = (float)Math.Sqrt(dx * dx + dy * dy);
+                float dirToPlayer = Math.Abs(dx) > 6f ? Math.Sign(dx) : (en.PatrolDir != 0 ? en.PatrolDir : 1);
+
                 en.Aggroed = dist <= en.AggroRange;
-                if (en.Aggroed)
+
+                if (!en.Aggroed)
                 {
-                    float moveDir = Math.Abs(dx) > 6f ? Math.Sign(dx) : 0f;
-                    en.Rect.X = Math.Max(en.MinX, Math.Min(en.MaxX - en.Rect.Width, en.Rect.X + moveDir * en.SpeedX * step));
+                    en.IsWindingUp = false;
+                    en.StateTimer = 0f;
+                    if (en.PatrolDir == 0) en.PatrolDir = 1;
+
+                    en.Rect.X += en.PatrolDir * (en.SpeedX * 0.55f) * step;
+                    if (en.Rect.X <= en.MinX) { en.Rect.X = en.MinX; en.PatrolDir = 1; }
+                    else if (en.Rect.Right >= en.MaxX) { en.Rect.X = en.MaxX - en.Rect.Width; en.PatrolDir = -1; }
+
                     if (en.Flyer)
                     {
-                        float targetY = Math.Max(140f, Math.Min(470f, _py - 6f));
-                        en.FlyBaseY += (targetY - en.FlyBaseY) * Math.Min(1f, dt * 2.2f);
                         en.FlyPhase += en.FlySpeed * dt;
                         en.Rect.Y = en.FlyBaseY + (float)Math.Sin(en.FlyPhase) * en.FlyAmp;
                     }
                 }
-                if (en.Shooter && en.Aggroed)
+                else
                 {
-                    en.ShootTimer -= dt;
-                    if (en.ShootTimer <= 0f)
+                    en.PatrolDir = (int)dirToPlayer;
+
+                    if (en.Flyer)
                     {
-                        en.ShootTimer = 2.0f;
-                        float pDir = _px < en.Rect.X ? -1f : 1f;
-                        _projectiles.Add(new Projectile { Rect = new RectangleF(en.Rect.X + (pDir > 0 ? 38f : -12f), en.Rect.Y + 14f, 12, 12), Vx = pDir * 5.0f, Life = 3.5f, FromBoss = false });
+                        float targetY = Math.Max(140f, Math.Min(470f, _py - 28f));
+                        en.FlyBaseY += (targetY - en.FlyBaseY) * Math.Min(1f, dt * 2.8f);
+                        en.FlyPhase += en.FlySpeed * 1.4f * dt;
+                        en.Rect.Y = en.FlyBaseY + (float)Math.Sin(en.FlyPhase) * en.FlyAmp;
+                        en.Rect.X = Math.Max(en.MinX, Math.Min(en.MaxX - en.Rect.Width, en.Rect.X + dirToPlayer * en.SpeedX * 1.15f * step));
+                    }
+                    else if (en.Shooter)
+                    {
+                        if (en.IsWindingUp)
+                        {
+                            en.StateTimer -= dt;
+                            if (en.StateTimer <= 0f)
+                            {
+                                en.IsWindingUp = false;
+                                en.AttackCooldown = 1.85f;
+                                _projectiles.Add(new Projectile
+                                {
+                                    Rect = new RectangleF(en.Rect.X + (dirToPlayer > 0 ? en.Rect.Width : -12f), en.Rect.Y + 14f, 12, 12),
+                                    Vx = dirToPlayer * 5.6f,
+                                    Life = 3.5f,
+                                    FromBoss = false
+                                });
+                                SpawnParticles(en.Rect.X + en.Rect.Width * 0.5f, en.Rect.Y + 16f, Color.Violet, 5, 2.5f);
+                            }
+                        }
+                        else
+                        {
+                            if (dist < 140f)
+                                en.Rect.X = Math.Max(en.MinX, Math.Min(en.MaxX - en.Rect.Width, en.Rect.X - dirToPlayer * en.SpeedX * 0.7f * step));
+                            else if (dist > 280f)
+                                en.Rect.X = Math.Max(en.MinX, Math.Min(en.MaxX - en.Rect.Width, en.Rect.X + dirToPlayer * en.SpeedX * 0.75f * step));
+
+                            if (en.AttackCooldown <= 0f)
+                            {
+                                en.IsWindingUp = true;
+                                en.StateTimer = 0.45f;
+                            }
+                        }
+                    }
+                    else
+                    {
+                        if (en.IsWindingUp)
+                        {
+                            en.StateTimer -= dt;
+                            if (en.StateTimer <= 0f)
+                            {
+                                en.IsWindingUp = false;
+                                en.DashVx = dirToPlayer * 6.8f;
+                                en.AttackCooldown = 1.45f;
+                            }
+                        }
+                        else if (Math.Abs(en.DashVx) > 0.2f)
+                        {
+                            en.Rect.X = Math.Max(en.MinX, Math.Min(en.MaxX - en.Rect.Width, en.Rect.X + en.DashVx * step));
+                            en.DashVx *= (float)Math.Pow(0.84, step);
+                        }
+                        else
+                        {
+                            if (dist > 64f)
+                                en.Rect.X = Math.Max(en.MinX, Math.Min(en.MaxX - en.Rect.Width, en.Rect.X + dirToPlayer * en.SpeedX * 1.15f * step));
+
+                            if (dist <= 95f && en.AttackCooldown <= 0f)
+                            {
+                                en.IsWindingUp = true;
+                                en.StateTimer = 0.38f;
+                            }
+                        }
                     }
                 }
+
                 _level.Enemies[i] = en;
 
                 if (pr.IntersectsWith(en.Rect))
@@ -1028,10 +1155,20 @@ namespace WindowsFormsApp1
                 else _playerProjectiles[i] = pp;
             }
 
-            if (!_level.HasBoss && pr.IntersectsWith(_level.Goal)) CompleteLevel();
+            if (!_level.HasBoss && pr.IntersectsWith(_level.Goal) && PortalOpen())
+            {
+                CompleteLevel();
+                if (!_campaignFinished)
+                {
+                    int next = _currentLevel + 1;
+                    if (HeroProgression.CanPlayStage(next)) { StartLevel(next); return; }
+                }
+            }
 
             float targetCam = Math.Max(0f, _px - GameVirtualW * 0.35f);
             _cameraX += (targetCam - _cameraX) * (1f - (float)Math.Pow(0.88, step));
+            float targetCamY = Math.Min(0f, _py - 330f);
+            _cameraY += (targetCamY - _cameraY) * (1f - (float)Math.Pow(0.88, step));
         }
 
         private void ApplyDamage(float knockbackX, int baseDamage)
@@ -1041,7 +1178,7 @@ namespace WindowsFormsApp1
             if (_hasShield) { ClearShield(); _invulnTimer = 0.9f; _vy = -8.5f; TriggerShake(0.15f, 6f, 0.05f); return; }
             int dmg = CombatSystem.ComputeIncomingDamage(baseDamage, _fortifyTimer > 0f, _starTimer > 0f, _dashTimer > 0f);
             _hp = Math.Max(0, _hp - dmg);
-            _rallyHp = Math.Min(MaxHp - _hp, _rallyHp + (int)Math.Round(dmg * 0.65f));
+            _rallyHp = Math.Min(CurrentMaxHp - _hp, _rallyHp + (int)Math.Round(dmg * 0.65f));
             _rallyTimer = 2.4f;
             _comboCount = 0;
             _invulnTimer = 1.2f; _vy = -8.5f; _px += knockbackX;
@@ -1116,7 +1253,7 @@ namespace WindowsFormsApp1
             if (_dashDir == 0) _dashDir = _facing;
             _facing = (int)_dashDir;
             _dashTimer = DashDuration;
-            _dashCooldown = DashCooldownDuration * GameProgress.DashCooldownMultiplier;
+            _dashCooldown = DashCooldownDuration * GameProgress.DashCooldownMultiplier * HeroProgression.DashCooldownFactor;
             _vy = 0f;
             PlaySound(GameAudio.PlayDash);
         }
@@ -1130,7 +1267,8 @@ namespace WindowsFormsApp1
 
         private bool IsEndButtonVisible(int index)
         {
-            return !(index == 0 && (!_won || _campaignFinished || _currentLevel >= MaxLevels));
+            int next = _currentLevel + 1;
+            return !(index == 0 && (!_won || _campaignFinished || next > MaxLevels || !HeroProgression.CanPlayStage(next)));
         }
 
         protected override void OnMouseMove(MouseEventArgs e)
@@ -1275,10 +1413,10 @@ namespace WindowsFormsApp1
             if (e.KeyCode == Keys.D || e.KeyCode == Keys.Right) _right = true;
             if (e.KeyCode == Keys.E) TryDash();
             if (e.KeyCode == Keys.J || e.KeyCode == Keys.X) TryMeleeAttack();
-            if (e.KeyCode == Keys.D1 && _hp < MaxHp && GameProgress.UseHeart()) { _hp = Math.Min(MaxHp, _hp + 35); _rallyHp = Math.Min(_rallyHp, MaxHp - _hp); }
-            if (e.KeyCode == Keys.D2 && !_hasShield && GameProgress.UseShield()) { ActivateShield(); }
-            if (e.KeyCode == Keys.D3 && GameProgress.UseFortify()) { _fortifyTimer = Math.Max(_fortifyTimer, FortifyDuration); }
-            if (e.KeyCode == Keys.F && GameProgress.UseFireball())
+            if (e.KeyCode == Keys.D1 && _hp < CurrentMaxHp && GameProgress.UseHeart()) { _hp = Math.Min(CurrentMaxHp, _hp + 35); _rallyHp = Math.Min(_rallyHp, CurrentMaxHp - _hp); }
+            if (e.KeyCode == Keys.D2 && HeroProgression.UnlockedShieldSkill && !_hasShield && GameProgress.UseShield()) { ActivateShield(); }
+            if (e.KeyCode == Keys.D3 && HeroProgression.UnlockedFortifySkill && GameProgress.UseFortify()) { _fortifyTimer = Math.Max(_fortifyTimer, FortifyDuration); }
+            if (e.KeyCode == Keys.F && HeroProgression.UnlockedFireballSkill && GameProgress.UseFireball())
             {
                 int dmg = CombatSystem.GetFireballDamage(_fortifyTimer > 0f);
                 _playerProjectiles.Add(new Projectile
@@ -1424,8 +1562,17 @@ namespace WindowsFormsApp1
                 MaxLevels,
                 GameProgress.Coins,
                 _lobbyPrompt);
-        }
 
+            float scale = vp.Width / LobbyPixelW;
+            var st = g.Save();
+            g.TranslateTransform(vp.X + sx, vp.Y + sy);
+            g.ScaleTransform(scale, scale);
+            using (var br = new SolidBrush(Color.FromArgb(135, 110, 62, 34)))
+                g.FillRectangle(br, _tavernZone);
+            g.DrawRectangle(Pens.Gold, _tavernZone.X, _tavernZone.Y, _tavernZone.Width, _tavernZone.Height);
+            g.DrawString("ТАВЕРНА", SystemFonts.DefaultFont, Brushes.Gold, _tavernZone.X + 4f, _tavernZone.Y - 14f);
+            g.Restore(st);
+        }
 
         private void DrawPlaying(Graphics g)
         {
@@ -1442,7 +1589,7 @@ namespace WindowsFormsApp1
             float sx = _shakeTimer > 0f ? (float)(_rng.NextDouble() * 2 - 1) * _shakeMagnitude : 0f;
             float sy = _shakeTimer > 0f ? (float)(_rng.NextDouble() * 2 - 1) * _shakeMagnitude : 0f;
             var world = g.Save();
-            g.TranslateTransform(-_cameraX + sx, sy);
+            g.TranslateTransform(-_cameraX + sx, sy - _cameraY);
 
             float vl = _cameraX - 90f, vr = _cameraX + GameVirtualW + 90f;
 
@@ -1532,8 +1679,7 @@ namespace WindowsFormsApp1
 
             if (!_level.HasBoss)
             {
-                g.FillRectangle(_hudTextBrush, _level.Goal.X, _level.Goal.Y, 10f, _level.Goal.Height);
-                g.FillRectangle(Brushes.Turquoise, _level.Goal.X + 10f, _level.Goal.Y, 34f, 26f);
+                DrawPortal(g, _level.Goal);
             }
 
             foreach (var en in _level.Enemies)
@@ -1556,6 +1702,13 @@ namespace WindowsFormsApp1
                 float ratio = Math.Max(0f, (float)en.Hp / Math.Max(1, en.MaxHp));
                 g.FillRectangle(Brushes.Black, en.Rect.X, en.Rect.Y - 10f, en.Rect.Width, 5f);
                 g.FillRectangle(en.Aggroed ? Brushes.OrangeRed : Brushes.LimeGreen, en.Rect.X, en.Rect.Y - 10f, en.Rect.Width * ratio, 5f);
+
+                if (en.IsWindingUp)
+                {
+                    using (var warnPen = new Pen(Color.Yellow, 2.5f))
+                        g.DrawRectangle(warnPen, en.Rect.X - 3f, en.Rect.Y - 3f, en.Rect.Width + 6f, en.Rect.Height + 6f);
+                    g.DrawString("!", SystemFonts.DefaultFont, Brushes.Yellow, en.Rect.X + en.Rect.Width * 0.5f - 4f, en.Rect.Y - 24f);
+                }
             }
 
             if (_level.HasBoss && _level.BossHp > 0)
@@ -1580,25 +1733,38 @@ namespace WindowsFormsApp1
             foreach (var pt in _particles) { _particleBrush.Color = pt.Color; g.FillRectangle(_particleBrush, pt.X, pt.Y, pt.Size, pt.Size); }
             g.Restore(world);
 
-            float hpRatio = Math.Max(0f, Math.Min(1f, (float)_hp / MaxHp));
-            float rallyRatio = Math.Max(0f, Math.Min(1f - hpRatio, (float)_rallyHp / MaxHp));
+            int maxHpNow = CurrentMaxHp;
+            float hpRatio = Math.Max(0f, Math.Min(1f, (float)_hp / maxHpNow));
+            float rallyRatio = Math.Max(0f, Math.Min(1f - hpRatio, (float)_rallyHp / maxHpNow));
             g.FillRectangle(Brushes.Black, 14f, 22f, 160f, 22f);
             if (rallyRatio > 0f) g.FillRectangle(Brushes.Gold, 14f + 160f * hpRatio, 22f, 160f * rallyRatio, 22f);
             g.FillRectangle(Brushes.Crimson, 14f, 22f, 160f * hpRatio, 22f);
             g.DrawRectangle(Pens.White, 14f, 22f, 160f, 22f);
-            g.DrawString($"HP {_hp}/{MaxHp}", _smallFont, _hudTextBrush, 22f, 23f);
+            g.DrawString($"HP {_hp}/{maxHpNow}", _smallFont, _hudTextBrush, 22f, 23f);
 
             g.DrawString($"L{_currentLevel}/{MaxLevels}  Очки: {_score}  Монеты: {GameProgress.Coins}  Броня:-{GameProgress.ArmorRank * 12}%", _hudFont, _hudTextBrush, 184f, 22f);
             g.DrawString(
                 $"[J/X/LMB] Attack  [E] Dash  [1] Heal x{GameProgress.ExtraHearts}  [2] Shield x{GameProgress.ShieldCharges}  [3] Fortify x{GameProgress.FortifyCharges}  [F] Fire x{GameProgress.FireballCharges}",
                 _smallFont, Brushes.Gold, 14f, 50f);
 
+            float xpW = 240f, xpH = 12f, xpX = 14f, xpY = 70f;
+            float xpRatio = HeroProgression.Level >= HeroProgression.MaxHeroLevel
+                ? 1f
+                : Math.Max(0f, Math.Min(1f, (float)HeroProgression.Xp / Math.Max(1, HeroProgression.XpToNextLevel)));
+            g.FillRectangle(Brushes.Black, xpX, xpY, xpW, xpH);
+            g.FillRectangle(HeroProgression.Level >= HeroProgression.MaxHeroLevel ? Brushes.Gold : Brushes.DodgerBlue, xpX, xpY, xpW * xpRatio, xpH);
+            g.DrawRectangle(Pens.White, xpX, xpY, xpW, xpH);
+            string xpLabel = HeroProgression.Level >= HeroProgression.MaxHeroLevel
+                ? $"LVL {HeroProgression.Level} MAX"
+                : $"LVL {HeroProgression.Level}  XP {HeroProgression.Xp}/{HeroProgression.XpToNextLevel}";
+            g.DrawString(xpLabel, _smallFont, _hudTextBrush, xpX + 248f, xpY - 2f);
+
             if (_level.HasBoss && _level.BossHp > 0)
             {
                 float bRatio = Math.Max(0f, (float)_level.BossHp / Math.Max(1, _level.BossMaxHp));
-                g.FillRectangle(Brushes.DarkSlateGray, 200f, 76f, 400f, 14f);
-                g.FillRectangle(Brushes.Crimson, 200f, 76f, 400f * bRatio, 14f);
-                g.DrawString($"БОСС: {_level.BossHp}/{_level.BossMaxHp}", _smallFont, Brushes.Gold, 352f, 75f);
+                g.FillRectangle(Brushes.DarkSlateGray, 200f, 92f, 400f, 14f);
+                g.FillRectangle(Brushes.Crimson, 200f, 92f, 400f * bRatio, 14f);
+                g.DrawString($"БОСС: {_level.BossHp}/{_level.BossMaxHp}", _smallFont, Brushes.Gold, 352f, 91f);
             }
 
             if (_paused && !_gameOver && !_won)
@@ -1646,6 +1812,31 @@ namespace WindowsFormsApp1
             }
 
             g.Restore(root);
+        }
+
+        private bool PortalOpen()
+        {
+            int alive = 0;
+            foreach (var en in _level.Enemies) if (en.Alive) alive++;
+            return alive <= _level.Enemies.Count / 5;
+        }
+
+        private void DrawPortal(Graphics g, RectangleF goal)
+        {
+            Color color = PortalOpen() ? Color.Turquoise : Color.Crimson;
+            float pulse = (float)Math.Sin(_animTime * 5f) * 3f;
+            var r = RectangleF.Inflate(goal, 10f + pulse, pulse);
+
+            using (var glow = new SolidBrush(Color.FromArgb(90, color)))
+            using (var ring = new Pen(color, 5f))
+            using (var swirl = new Pen(Color.White, 2f))
+            {
+                g.FillEllipse(glow, r);
+                g.DrawEllipse(ring, r);
+                var inner = RectangleF.Inflate(r, -12f, -20f);
+                g.DrawArc(swirl, inner, _animTime * 220f, 120f);
+                g.DrawArc(swirl, inner, _animTime * 220f + 180f, 120f);
+            }
         }
 
         private void DrawMeleeSlash(Graphics g)
