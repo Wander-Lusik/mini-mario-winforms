@@ -9,6 +9,14 @@ namespace WindowsFormsApp1
 {
     public partial class Form1 : Form
     {
+        private sealed class PauseButton
+        {
+            public string Text;
+            public RectangleF Rect;
+            public bool Hovered;
+            public Action OnClick;
+        }
+
         private const int TargetFps = 60;
         private const int MaxLevels = GameProgress.MaxLevels;
         private const int MaxHp = 100;
@@ -29,6 +37,7 @@ namespace WindowsFormsApp1
         private bool _isFullscreen;
         private FormBorderStyle _prevBorder = FormBorderStyle.Sizable;
         private FormWindowState _prevState = FormWindowState.Normal;
+        private bool _closingFromUi;
 
         private float _px, _py, _vx, _vy, _respawnX, _respawnY;
         private const float Pw = 34f, Ph = 42f;
@@ -42,20 +51,28 @@ namespace WindowsFormsApp1
         private readonly List<Projectile> _projectiles = new List<Projectile>();
         private readonly List<Projectile> _playerProjectiles = new List<Projectile>();
         private readonly List<Particle> _particles = new List<Particle>();
+        private readonly List<PauseButton> _pauseButtons = new List<PauseButton>();
+        private bool _pauseLayoutBuilt;
 
         private readonly Font _hudFont = new Font("Consolas", 12.5f, FontStyle.Bold);
         private readonly Font _smallFont = new Font("Consolas", 10f, FontStyle.Bold);
         private readonly Font _titleFont = new Font("Consolas", 26f, FontStyle.Bold);
+        private readonly Font _pauseBtnFont = new Font("Georgia", 15f, FontStyle.Bold, GraphicsUnit.Pixel);
         private readonly Pen _starPen = new Pen(Color.OrangeRed, 2f);
         private readonly Pen _shieldPen = new Pen(Color.Cyan, 3f);
         private readonly Pen _fortifyPen = new Pen(Color.LimeGreen, 2.5f);
-        private readonly Pen _qBorderPen = new Pen(Color.SaddleBrown, 2f);
+        private readonly Pen _qBorderPen = new Pen(Color.FromArgb(30, 22, 20), 2f);
         private readonly Pen _slashPen = new Pen(Color.White, 4f);
-        private readonly SolidBrush _overlayBrush = new SolidBrush(Color.FromArgb(175, Color.Black));
-        private readonly SolidBrush _hillBackBrush = new SolidBrush(Color.FromArgb(110, 175, 225));
-        private readonly SolidBrush _hillFrontBrush = new SolidBrush(Color.FromArgb(80, 150, 115));
+        private readonly Pen _stoneOutlinePen = new Pen(Color.FromArgb(20, 16, 26), 1.5f);
+        private readonly Pen _mossTrimPen = new Pen(Color.FromArgb(64, 118, 96), 3f);
+        private readonly Pen _pauseGlowPen = new Pen(Color.FromArgb(155, 68, 224, 210), 4f);
+        private readonly Pen _pauseBorderPen = new Pen(Color.FromArgb(18, 14, 16), 2.5f);
+        private readonly SolidBrush _overlayBrush = new SolidBrush(Color.FromArgb(185, 8, 6, 14));
+        private readonly SolidBrush _stoneBodyBrush = new SolidBrush(Color.FromArgb(46, 38, 44));
+        private readonly SolidBrush _stoneTopBrush = new SolidBrush(Color.FromArgb(74, 64, 72));
+        private readonly SolidBrush _hudTextBrush = new SolidBrush(Color.FromArgb(238, 232, 224));
         private readonly SolidBrush _particleBrush = new SolidBrush(Color.White);
-        private Bitmap _bgCache;
+        private CastleBackground _castleBg;
 
         private int _frames, _fps;
         private double _fpsTimer;
@@ -68,6 +85,7 @@ namespace WindowsFormsApp1
             ClientSize = new Size(800, 600);
 
             GameProgress.Load();
+            GameSettings.Load();
             ResetLevel(level);
 
             _stopwatch.Start();
@@ -80,6 +98,11 @@ namespace WindowsFormsApp1
         private void Form1_Load(object sender, EventArgs e) { }
         private void Form1_Load_1(object sender, EventArgs e) { }
 
+        private void PlaySound(Action action)
+        {
+            if (GameSettings.Sound) action();
+        }
+
         private RectangleF GetViewportRect()
         {
             float cw = Math.Max(1f, ClientSize.Width);
@@ -88,6 +111,13 @@ namespace WindowsFormsApp1
             float vw = VirtualWidth * scale;
             float vh = VirtualHeight * scale;
             return new RectangleF((cw - vw) * 0.5f, (ch - vh) * 0.5f, vw, vh);
+        }
+
+        private PointF ScreenToVirtual(Point p)
+        {
+            RectangleF vp = GetViewportRect();
+            float scale = vp.Width / VirtualWidth;
+            return new PointF((p.X - vp.X) / scale, (p.Y - vp.Y) / scale);
         }
 
         private void ToggleFullscreen()
@@ -114,53 +144,124 @@ namespace WindowsFormsApp1
             if (ClientSize.Width > 0 && ClientSize.Height > 0) Invalidate();
         }
 
+        private void EnsurePauseButtons()
+        {
+            if (_pauseLayoutBuilt) return;
+            _pauseLayoutBuilt = true;
+
+            float w = 290f;
+            float h = 48f;
+            float x = (VirtualWidth - w) * 0.5f;
+            float startY = 215f;
+            float gap = 14f;
+
+            _pauseButtons.Clear();
+            _pauseButtons.Add(new PauseButton
+            {
+                Text = "ПРОДОЛЖИТЬ",
+                Rect = new RectangleF(x, startY + 0 * (h + gap), w, h),
+                OnClick = () =>
+                {
+                    _paused = false;
+                    _left = _right = _jumpHeld = false;
+                    _lastFrameSeconds = _stopwatch.Elapsed.TotalSeconds;
+                    Cursor = Cursors.Default;
+                }
+            });
+            _pauseButtons.Add(new PauseButton
+            {
+                Text = "РЕСТАРТ",
+                Rect = new RectangleF(x, startY + 1 * (h + gap), w, h),
+                OnClick = () =>
+                {
+                    ResetLevel(_currentLevel);
+                    Cursor = Cursors.Default;
+                }
+            });
+            _pauseButtons.Add(new PauseButton
+            {
+                Text = "УРОВНИ",
+                Rect = new RectangleF(x, startY + 2 * (h + gap), w, h),
+                OnClick = () =>
+                {
+                    _closingFromUi = true;
+                    Close();
+                }
+            });
+            _pauseButtons.Add(new PauseButton
+            {
+                Text = "ВЫХОД",
+                Rect = new RectangleF(x, startY + 3 * (h + gap), w, h),
+                OnClick = () =>
+                {
+                    _closingFromUi = true;
+                    Application.ExitThread();
+                }
+            });
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            if (_paused && !_gameOver && !_won)
+            {
+                EnsurePauseButtons();
+                PointF pt = ScreenToVirtual(e.Location);
+                bool anyHover = false;
+                for (int i = 0; i < _pauseButtons.Count; i++)
+                {
+                    var b = _pauseButtons[i];
+                    b.Hovered = b.Rect.Contains(pt);
+                    if (b.Hovered) anyHover = true;
+                }
+                Cursor = anyHover ? Cursors.Hand : Cursors.Default;
+                Invalidate();
+            }
+        }
+
         protected override void OnMouseDown(MouseEventArgs e)
         {
             base.OnMouseDown(e);
-            if (e.Button == MouseButtons.Left) TryMeleeAttack();
+            if (e.Button != MouseButtons.Left) return;
+
+            if (_paused && !_gameOver && !_won)
+            {
+                EnsurePauseButtons();
+                PointF pt = ScreenToVirtual(e.Location);
+                for (int i = 0; i < _pauseButtons.Count; i++)
+                {
+                    var b = _pauseButtons[i];
+                    if (b.Rect.Contains(pt))
+                    {
+                        PlaySound(GameAudio.PlayCoin);
+                        b.OnClick?.Invoke();
+                        return;
+                    }
+                }
+                return;
+            }
+
+            TryMeleeAttack();
         }
 
-        private void BuildBackgroundCache()
+        protected override void OnFormClosing(FormClosingEventArgs e)
         {
-            _bgCache?.Dispose();
-            int w = (int)VirtualWidth;
-            int h = (int)VirtualHeight;
-            _bgCache = new Bitmap(w, h);
-
-            Color sky = Color.CornflowerBlue;
-            Color back = Color.FromArgb(110, 175, 225);
-            Color front = Color.FromArgb(80, 150, 115);
-
-            if (_currentLevel >= 4 && _currentLevel <= 7)
+            if (!_closingFromUi && e.CloseReason == CloseReason.UserClosing)
             {
-                sky = Color.FromArgb(32, 36, 58);
-                back = Color.FromArgb(52, 58, 92);
-                front = Color.FromArgb(72, 62, 86);
+                _closingFromUi = true;
+                Application.ExitThread();
             }
-            else if (_currentLevel >= 8)
-            {
-                sky = Color.FromArgb(74, 56, 118);
-                back = Color.FromArgb(124, 108, 176);
-                front = Color.FromArgb(196, 206, 232);
-            }
-
-            _hillBackBrush.Color = back;
-            _hillFrontBrush.Color = front;
-
-            using (var g = Graphics.FromImage(_bgCache))
-            {
-                g.SmoothingMode = SmoothingMode.None;
-                g.Clear(sky);
-                g.FillRectangle(_hillBackBrush, 0, 390, w, 130);
-                g.FillRectangle(_hillFrontBrush, 0, 465, w, 135);
-            }
+            base.OnFormClosing(e);
         }
 
         private void ResetLevel(int level)
         {
             _currentLevel = Math.Max(1, Math.Min(MaxLevels, level));
             _level = LevelData.CreateExtended(_currentLevel);
-            BuildBackgroundCache();
+
+            _castleBg?.Dispose();
+            int bgTheme = ((_currentLevel - 1) % 3) + 1;
+            _castleBg = new CastleBackground(bgTheme);
 
             _projectiles.Clear();
             _playerProjectiles.Clear();
@@ -249,13 +350,13 @@ namespace WindowsFormsApp1
                 AddScore((en.Flyer ? 65 : 50) + _comboCount * 10);
                 TriggerRallyHeal(fromDashThorns ? 16 : 12);
                 SpawnParticles(en.Rect.X + 19f, en.Rect.Y + 19f, Color.Gold, 12, 4.8f);
-                GameAudio.PlayCoin();
+                PlaySound(GameAudio.PlayCoin);
             }
             else
             {
                 TriggerRallyHeal(5);
                 SpawnParticles(en.Rect.X + 19f, en.Rect.Y + 14f, Color.White, 6, 3.2f);
-                GameAudio.PlayHit();
+                PlaySound(GameAudio.PlayHit);
             }
 
             _level.Enemies[index] = en;
@@ -263,15 +364,16 @@ namespace WindowsFormsApp1
 
         private void TriggerShake(float dur, float mag, float hitStop = 0f)
         {
+            _hitStopTimer = Math.Max(_hitStopTimer, hitStop);
+            if (!GameSettings.ScreenShake) return;
             _shakeTimer = Math.Max(_shakeTimer, dur);
             _shakeMagnitude = Math.Max(_shakeMagnitude, mag);
-            _hitStopTimer = Math.Max(_hitStopTimer, hitStop);
         }
 
         private void ApplyDamage(float knockbackX, int baseDamage = 25)
         {
             if (_starTimer > 0f || _invulnTimer > 0f || _dashTimer > 0f) return;
-            GameAudio.PlayHit();
+            PlaySound(GameAudio.PlayHit);
 
             if (_hasShield)
             {
@@ -306,7 +408,7 @@ namespace WindowsFormsApp1
             _attackTimer = AttackDuration;
             _attackCooldown = AttackCooldownDuration;
             _parryWindowTimer = 0.14f;
-            GameAudio.PlayDash();
+            PlaySound(GameAudio.PlayDash);
 
             var slashRect = new RectangleF(
                 _facing > 0 ? _px + Pw - 4f : _px - 56f,
@@ -364,7 +466,7 @@ namespace WindowsFormsApp1
             _dashTimer = DashDuration;
             _dashCooldown = DashCooldownDuration * GameProgress.DashCooldownMultiplier;
             _vy = 0f;
-            GameAudio.PlayDash();
+            PlaySound(GameAudio.PlayDash);
             SpawnParticles(_px + Pw * 0.5f, _py + Ph * 0.5f, Color.Aqua, 8, 3f);
         }
 
@@ -373,7 +475,7 @@ namespace WindowsFormsApp1
             if (_onGround || _coyoteTimer > 0f)
             {
                 _vy = -13.5f; _onGround = false; _coyoteTimer = _jumpBufferTimer = 0f; _jumpHeld = true;
-                GameAudio.PlayJump();
+                PlaySound(GameAudio.PlayJump);
                 SpawnParticles(_px + Pw * 0.5f, _py + Ph, Color.WhiteSmoke, 4, 2.2f);
                 return;
             }
@@ -381,7 +483,7 @@ namespace WindowsFormsApp1
             if (wallSide != 0)
             {
                 _vy = -13f; _vx = -wallSide * 8.2f; _facing = -wallSide; _wallJumpLockTimer = 0.16f; _jumpBufferTimer = 0f; _wallSlideSide = _lastWallSide = 0; _jumpHeld = true;
-                GameAudio.PlayJump();
+                PlaySound(GameAudio.PlayJump);
                 SpawnParticles(_px + (wallSide > 0 ? Pw : 0f), _py + Ph * 0.5f, Color.White, 5, 2.5f);
             }
         }
@@ -394,7 +496,7 @@ namespace WindowsFormsApp1
             GameProgress.AddCoins(10 + GameProgress.CoinBonusPerPickup * 2);
             AddScore(100);
             GameProgress.RecordLevelScore(_currentLevel, _score, true, _secretCoins, _totalSecrets);
-            GameAudio.PlayWin();
+            PlaySound(GameAudio.PlayWin);
             SpawnParticles(_px + Pw * 0.5f, _py + Ph * 0.5f, Color.Lime, 18, 5.5f);
         }
 
@@ -546,7 +648,7 @@ namespace WindowsFormsApp1
                     {
                         qb.Used = true; qb.BumpOffset = 10f; _level.QuestionBlocks[i] = qb;
                         if (qb.Reward.HasValue) _level.PowerUps.Add(new PowerUp { Rect = new RectangleF(qb.Rect.X + 4f, qb.Rect.Y - 34f, 28, 28), Type = qb.Reward.Value });
-                        else { AddScore(20); GameProgress.AddCoins(2 + GameProgress.CoinBonusPerPickup); GameAudio.PlayCoin(); }
+                        else { AddScore(20); GameProgress.AddCoins(2 + GameProgress.CoinBonusPerPickup); PlaySound(GameAudio.PlayCoin); }
                         SpawnParticles(qb.Rect.X + 18f, qb.Rect.Y, Color.Gold, 6);
                     }
                 }
@@ -565,7 +667,7 @@ namespace WindowsFormsApp1
             }
 
             var pr = new RectangleF(_px, _py, Pw, Ph);
-            foreach (var sp in _level.Springs) if (pr.IntersectsWith(sp.Rect) && _vy >= 0f) { _vy = sp.BounceVy; _onGround = false; GameAudio.PlayJump(); SpawnParticles(sp.Rect.X + 24f, sp.Rect.Y, Color.LimeGreen, 6, 4f); }
+            foreach (var sp in _level.Springs) if (pr.IntersectsWith(sp.Rect) && _vy >= 0f) { _vy = sp.BounceVy; _onGround = false; PlaySound(GameAudio.PlayJump); SpawnParticles(sp.Rect.X + 24f, sp.Rect.Y, Color.LimeGreen, 6, 4f); }
             for (int i = 0; i < _level.Checkpoints.Count; i++) { var cp = _level.Checkpoints[i]; if (!cp.Activated && pr.IntersectsWith(cp.FlagRect)) { cp.Activated = true; _level.Checkpoints[i] = cp; _respawnX = cp.SpawnX; _respawnY = cp.SpawnY; AddScore(40); SpawnParticles(cp.FlagRect.X + 6f, cp.FlagRect.Y + 10f, Color.Lime, 8); } }
             foreach (var h in _level.Hazards) if (pr.IntersectsWith(h)) { ApplyDamage((pr.X + Pw * 0.5f) < (h.X + h.Width * 0.5f) ? -24f : 24f, 22); break; }
             for (int i = 0; i < _level.Coins.Count; i++)
@@ -578,11 +680,11 @@ namespace WindowsFormsApp1
                     if (c.Secret) _secretCoins++;
                     GameProgress.AddCoins((c.Secret ? 5 : 1) + GameProgress.CoinBonusPerPickup);
                     AddScore(c.Secret ? 35 : 10);
-                    GameAudio.PlayCoin();
+                    PlaySound(GameAudio.PlayCoin);
                     SpawnParticles(c.Rect.X + 11f, c.Rect.Y + 11f, c.Secret ? Color.Magenta : Color.Gold, 6, 3f);
                 }
             }
-            for (int i = 0; i < _level.PowerUps.Count; i++) { var pu = _level.PowerUps[i]; if (!pu.Collected && pr.IntersectsWith(pu.Rect)) { pu.Collected = true; _level.PowerUps[i] = pu; if (pu.Type == PowerUpType.Star) _starTimer = 6f; else ActivateShield(); AddScore(25); GameAudio.PlayCoin(); } }
+            for (int i = 0; i < _level.PowerUps.Count; i++) { var pu = _level.PowerUps[i]; if (!pu.Collected && pr.IntersectsWith(pu.Rect)) { pu.Collected = true; _level.PowerUps[i] = pu; if (pu.Type == PowerUpType.Star) _starTimer = 6f; else ActivateShield(); AddScore(25); PlaySound(GameAudio.PlayCoin); } }
 
             for (int i = 0; i < _level.Enemies.Count; i++)
             {
@@ -700,7 +802,7 @@ namespace WindowsFormsApp1
                         AddScore(120);
                         TriggerShake(0.18f, 7f, 0.04f);
                         SpawnParticles(_level.BossRect.X + 48f, _level.BossRect.Y + 20f, Color.OrangeRed, 14, 5f);
-                        GameAudio.PlayHit();
+                        PlaySound(GameAudio.PlayHit);
                         if (_level.BossHp <= 0) CompleteLevel();
                     }
                     else if (_level.BossHurtTimer <= 0f)
@@ -787,14 +889,53 @@ namespace WindowsFormsApp1
                 g.FillRectangle(Brushes.Gold, x + w * hpRatio, y, w * rallyRatio, h);
             g.FillRectangle(Brushes.Crimson, x, y, w * hpRatio, h);
             g.DrawRectangle(Pens.White, x, y, w, h);
-            g.DrawString($"HP {hp}/{maxHp}", _smallFont, Brushes.White, x + 8f, y + 1f);
+            g.DrawString($"HP {hp}/{maxHp}", _smallFont, _hudTextBrush, x + 8f, y + 1f);
+        }
+
+        private void DrawPauseOverlay(Graphics g)
+        {
+            EnsurePauseButtons();
+            g.FillRectangle(_overlayBrush, 0, 0, VirtualWidth, VirtualHeight);
+
+            var panel = new RectangleF(210f, 130f, 380f, 355f);
+            using (var br = new LinearGradientBrush(panel, Color.FromArgb(64, 52, 46), Color.FromArgb(34, 27, 26), 90f))
+            {
+                g.FillRectangle(br, panel);
+                g.DrawRectangle(_pauseBorderPen, panel.X, panel.Y, panel.Width, panel.Height);
+            }
+
+            g.DrawString("ПАУЗА", _titleFont, _hudTextBrush, 335f, 152f);
+
+            for (int i = 0; i < _pauseButtons.Count; i++)
+            {
+                var b = _pauseButtons[i];
+                var r = b.Rect;
+                if (b.Hovered)
+                    g.DrawRectangle(_pauseGlowPen, r.X - 2f, r.Y - 2f, r.Width + 4f, r.Height + 4f);
+
+                using (var br = new LinearGradientBrush(
+                    r,
+                    b.Hovered ? Color.FromArgb(88, 76, 72) : Color.FromArgb(58, 48, 44),
+                    b.Hovered ? Color.FromArgb(52, 44, 48) : Color.FromArgb(36, 29, 28),
+                    90f))
+                {
+                    g.FillRectangle(br, r);
+                }
+
+                Pen border = b.Hovered ? _pauseGlowPen : _pauseBorderPen;
+                g.DrawRectangle(border, r.X, r.Y, r.Width, r.Height);
+
+                SizeF ts = g.MeasureString(b.Text, _pauseBtnFont);
+                Brush tb = b.Hovered ? Brushes.Turquoise : _hudTextBrush;
+                g.DrawString(b.Text, _pauseBtnFont, tb, r.X + (r.Width - ts.Width) * 0.5f, r.Y + (r.Height - ts.Height) * 0.5f + 1f);
+            }
         }
 
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
             var g = e.Graphics;
-            g.Clear(Color.Black);
+            g.Clear(Color.FromArgb(10, 8, 22));
 
             RectangleF vp = GetViewportRect();
             float scale = vp.Width / VirtualWidth;
@@ -804,9 +945,11 @@ namespace WindowsFormsApp1
             g.ScaleTransform(scale, scale);
             g.IntersectClip(new RectangleF(0f, 0f, VirtualWidth, VirtualHeight));
 
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            if (_bgCache != null) g.DrawImageUnscaled(_bgCache, 0, 0); else g.Clear(Color.CornflowerBlue);
+            g.SmoothingMode = SmoothingMode.None;
+            if (_castleBg != null) _castleBg.Draw(g, _cameraX, _animTimer, VirtualWidth);
+            else g.Clear(Color.FromArgb(14, 12, 28));
 
+            g.SmoothingMode = SmoothingMode.AntiAlias;
             float sx = _shakeTimer > 0f ? (float)(_rng.NextDouble() * 2 - 1) * _shakeMagnitude : 0f;
             float sy = _shakeTimer > 0f ? (float)(_rng.NextDouble() * 2 - 1) * _shakeMagnitude : 0f;
             var worldState = g.Save();
@@ -821,60 +964,67 @@ namespace WindowsFormsApp1
                 {
                     float trunkW = prop.Rect.Width * 0.26f;
                     float trunkX = prop.Rect.X + (prop.Rect.Width - trunkW) * 0.5f;
-                    g.FillRectangle(Brushes.SaddleBrown, trunkX, prop.Rect.Bottom - prop.Rect.Height * 0.52f, trunkW, prop.Rect.Height * 0.52f);
-                    g.FillEllipse(Brushes.SeaGreen, prop.Rect.X, prop.Rect.Y, prop.Rect.Width, prop.Rect.Height * 0.62f);
+                    g.FillRectangle(Brushes.Black, trunkX, prop.Rect.Bottom - prop.Rect.Height * 0.52f, trunkW, prop.Rect.Height * 0.52f);
+                    g.FillEllipse(Brushes.DarkSlateGray, prop.Rect.X, prop.Rect.Y, prop.Rect.Width, prop.Rect.Height * 0.62f);
                 }
                 else if (prop.Kind == PropKind.Pillar)
                 {
-                    g.FillRectangle(Brushes.DimGray, prop.Rect.X + 8f, prop.Rect.Y, prop.Rect.Width - 16f, prop.Rect.Height);
-                    g.FillRectangle(Brushes.SlateGray, prop.Rect.X, prop.Rect.Y, prop.Rect.Width, 14f);
+                    g.FillRectangle(Brushes.Black, prop.Rect.X + 8f, prop.Rect.Y, prop.Rect.Width - 16f, prop.Rect.Height);
+                    g.FillRectangle(Brushes.DimGray, prop.Rect.X, prop.Rect.Y, prop.Rect.Width, 14f);
                 }
                 else
                 {
-                    g.DrawArc(Pens.Plum, prop.Rect.X, prop.Rect.Y, prop.Rect.Width, prop.Rect.Height * 1.4f, 180f, 180f);
+                    g.DrawArc(Pens.MediumPurple, prop.Rect.X, prop.Rect.Y, prop.Rect.Width, prop.Rect.Height * 1.4f, 180f, 180f);
                 }
             }
 
-            foreach (var p in _level.Platforms) { if (p.Right < vl || p.Left > vr) continue; g.FillRectangle(Brushes.SaddleBrown, p); g.FillRectangle(Brushes.ForestGreen, p.X, p.Y, p.Width, 8f); }
+            foreach (var p in _level.Platforms)
+            {
+                if (p.Right < vl || p.Left > vr) continue;
+                g.FillRectangle(_stoneBodyBrush, p);
+                g.FillRectangle(_stoneTopBrush, p.X, p.Y, p.Width, 8f);
+                g.DrawLine(_mossTrimPen, p.X, p.Y + 1f, p.Right, p.Y + 1f);
+                g.DrawRectangle(_stoneOutlinePen, p.X, p.Y, p.Width, p.Height);
+            }
 
             foreach (var obs in _level.Obstacles)
             {
                 if (obs.Rect.Right < vl || obs.Rect.Left > vr) continue;
                 if (obs.Kind == ObstacleKind.Tree)
                 {
-                    g.FillRectangle(Brushes.SaddleBrown, obs.Rect);
-                    g.DrawRectangle(Pens.Maroon, obs.Rect.X, obs.Rect.Y, obs.Rect.Width, obs.Rect.Height);
-                    g.FillEllipse(Brushes.DarkGreen, obs.Rect.X - 28f, obs.Rect.Y - 46f, obs.Rect.Width + 56f, 64f);
-                    g.FillEllipse(Brushes.ForestGreen, obs.Rect.X - 18f, obs.Rect.Y - 58f, obs.Rect.Width + 36f, 44f);
+                    g.FillRectangle(_stoneBodyBrush, obs.Rect);
+                    g.DrawRectangle(_stoneOutlinePen, obs.Rect.X, obs.Rect.Y, obs.Rect.Width, obs.Rect.Height);
+                    g.FillEllipse(Brushes.DarkSlateGray, obs.Rect.X - 28f, obs.Rect.Y - 46f, obs.Rect.Width + 56f, 64f);
+                    g.FillEllipse(Brushes.SlateGray, obs.Rect.X - 18f, obs.Rect.Y - 58f, obs.Rect.Width + 36f, 44f);
                 }
                 else if (obs.Kind == ObstacleKind.Log)
                 {
-                    g.FillRectangle(Brushes.SaddleBrown, obs.Rect);
-                    g.DrawRectangle(Pens.DarkRed, obs.Rect.X, obs.Rect.Y, obs.Rect.Width, obs.Rect.Height);
-                    g.FillEllipse(Brushes.BurlyWood, obs.Rect.Right - 14f, obs.Rect.Y + 3f, 12f, obs.Rect.Height - 6f);
-                    g.DrawEllipse(Pens.SaddleBrown, obs.Rect.Right - 11f, obs.Rect.Y + 8f, 6f, obs.Rect.Height - 16f);
+                    g.FillRectangle(_stoneBodyBrush, obs.Rect);
+                    g.DrawRectangle(_stoneOutlinePen, obs.Rect.X, obs.Rect.Y, obs.Rect.Width, obs.Rect.Height);
+                    g.FillEllipse(Brushes.Gray, obs.Rect.Right - 14f, obs.Rect.Y + 3f, 12f, obs.Rect.Height - 6f);
+                    g.DrawEllipse(_stoneOutlinePen, obs.Rect.Right - 11f, obs.Rect.Y + 8f, 6f, obs.Rect.Height - 16f);
                 }
                 else
                 {
-                    g.FillRectangle(Brushes.Peru, obs.Rect);
-                    g.DrawRectangle(Pens.SaddleBrown, obs.Rect.X, obs.Rect.Y, obs.Rect.Width, obs.Rect.Height);
-                    g.DrawLine(Pens.SaddleBrown, obs.Rect.Left, obs.Rect.Top, obs.Rect.Right, obs.Rect.Bottom);
+                    g.FillRectangle(_stoneTopBrush, obs.Rect);
+                    g.DrawRectangle(_stoneOutlinePen, obs.Rect.X, obs.Rect.Y, obs.Rect.Width, obs.Rect.Height);
+                    g.DrawLine(_stoneOutlinePen, obs.Rect.Left, obs.Rect.Top, obs.Rect.Right, obs.Rect.Bottom);
                 }
             }
 
-            foreach (var cp in _level.CrumblePlatforms) { if (cp.Broken || cp.Rect.Right < vl || cp.Rect.Left > vr) continue; float jx = cp.Triggered ? (float)(_rng.NextDouble() * 4 - 2) : 0f; g.FillRectangle(Brushes.SandyBrown, cp.Rect.X + jx, cp.Rect.Y, cp.Rect.Width, cp.Rect.Height); }
-            foreach (var mp in _level.MovingPlatforms) { if (mp.Rect.Right < vl || mp.Rect.Left > vr) continue; g.FillRectangle(Brushes.SlateGray, mp.Rect); g.FillRectangle(Brushes.LightSkyBlue, mp.Rect.X, mp.Rect.Y, mp.Rect.Width, 5f); }
-            foreach (var sp in _level.Springs) { if (sp.Rect.Right < vl || sp.Rect.Left > vr) continue; g.FillRectangle(Brushes.LimeGreen, sp.Rect); g.FillRectangle(Brushes.DarkGreen, sp.Rect.X, sp.Rect.Bottom - 5f, sp.Rect.Width, 5f); }
-            foreach (var cp in _level.Checkpoints) { if (cp.FlagRect.Right < vl || cp.FlagRect.Left > vr) continue; g.FillRectangle(Brushes.White, cp.FlagRect.X, cp.FlagRect.Y, 6f, cp.FlagRect.Height); g.FillRectangle(cp.Activated ? Brushes.Lime : Brushes.Orange, cp.FlagRect.X + 6f, cp.FlagRect.Y, 26f, 20f); }
-            foreach (var qb in _level.QuestionBlocks) { if (qb.Rect.Right < vl || qb.Rect.Left > vr) continue; var r = new RectangleF(qb.Rect.X, qb.Rect.Y - qb.BumpOffset, qb.Rect.Width, qb.Rect.Height); g.FillRectangle(qb.Used ? Brushes.Gray : Brushes.Gold, r); g.DrawRectangle(_qBorderPen, r.X, r.Y, r.Width, r.Height); if (!qb.Used) g.FillRectangle(Brushes.SaddleBrown, r.X + 14f, r.Y + 8f, 8f, 16f); }
-            foreach (var h in _level.Hazards) { if (h.Right < vl || h.Left > vr) continue; g.FillRectangle(Brushes.DarkSlateGray, h.X, h.Bottom - 6f, h.Width, 6f); for (float x = h.X; x < h.Right - 2f; x += 14f) { float w = Math.Min(14f, h.Right - x); g.FillPolygon(Brushes.OrangeRed, new[] { new PointF(x, h.Bottom - 4f), new PointF(x + w * 0.5f, h.Top), new PointF(x + w, h.Bottom - 4f) }); } }
+            foreach (var cp in _level.CrumblePlatforms) { if (cp.Broken || cp.Rect.Right < vl || cp.Rect.Left > vr) continue; float jx = cp.Triggered ? (float)(_rng.NextDouble() * 4 - 2) : 0f; g.FillRectangle(Brushes.DimGray, cp.Rect.X + jx, cp.Rect.Y, cp.Rect.Width, cp.Rect.Height); }
+            foreach (var mp in _level.MovingPlatforms) { if (mp.Rect.Right < vl || mp.Rect.Left > vr) continue; g.FillRectangle(Brushes.SlateGray, mp.Rect); g.FillRectangle(Brushes.Turquoise, mp.Rect.X, mp.Rect.Y, mp.Rect.Width, 5f); }
+            foreach (var sp in _level.Springs) { if (sp.Rect.Right < vl || sp.Rect.Left > vr) continue; g.FillRectangle(Brushes.MediumSeaGreen, sp.Rect); g.FillRectangle(Brushes.DarkSlateGray, sp.Rect.X, sp.Rect.Bottom - 5f, sp.Rect.Width, 5f); }
+            foreach (var cp in _level.Checkpoints) { if (cp.FlagRect.Right < vl || cp.FlagRect.Left > vr) continue; g.FillRectangle(_hudTextBrush, cp.FlagRect.X, cp.FlagRect.Y, 6f, cp.FlagRect.Height); g.FillRectangle(cp.Activated ? Brushes.Turquoise : Brushes.Orange, cp.FlagRect.X + 6f, cp.FlagRect.Y, 26f, 20f); }
+            foreach (var qb in _level.QuestionBlocks) { if (qb.Rect.Right < vl || qb.Rect.Left > vr) continue; var r = new RectangleF(qb.Rect.X, qb.Rect.Y - qb.BumpOffset, qb.Rect.Width, qb.Rect.Height); g.FillRectangle(qb.Used ? Brushes.DimGray : Brushes.Goldenrod, r); g.DrawRectangle(_qBorderPen, r.X, r.Y, r.Width, r.Height); if (!qb.Used) g.FillRectangle(Brushes.Black, r.X + 14f, r.Y + 8f, 8f, 16f); }
+            foreach (var h in _level.Hazards) { if (h.Right < vl || h.Left > vr) continue; g.FillRectangle(Brushes.Black, h.X, h.Bottom - 6f, h.Width, 6f); for (float x = h.X; x < h.Right - 2f; x += 14f) { float w = Math.Min(14f, h.Right - x); g.FillPolygon(Brushes.Crimson, new[] { new PointF(x, h.Bottom - 4f), new PointF(x + w * 0.5f, h.Top), new PointF(x + w, h.Bottom - 4f) }); } }
             foreach (var c in _level.Coins) if (!c.Collected && c.Rect.Right >= vl && c.Rect.Left <= vr) g.FillEllipse(c.Secret ? Brushes.Magenta : Brushes.Gold, c.Rect);
             foreach (var pu in _level.PowerUps) { if (pu.Collected || pu.Rect.Right < vl || pu.Rect.Left > vr) continue; g.FillEllipse(pu.Type == PowerUpType.Star ? Brushes.Yellow : Brushes.Cyan, pu.Rect); g.DrawEllipse(pu.Type == PowerUpType.Star ? _starPen : _shieldPen, pu.Rect); }
 
             if (!_level.HasBoss)
             {
-                g.FillRectangle(Brushes.White, _level.Goal.X, _level.Goal.Y, 10f, _level.Goal.Height);
-                g.FillRectangle(Brushes.LimeGreen, _level.Goal.X + 10f, _level.Goal.Y, 34f, 26f);
+                g.FillRectangle(_hudTextBrush, _level.Goal.X, _level.Goal.Y, 10f, _level.Goal.Height);
+                g.FillRectangle(Brushes.Turquoise, _level.Goal.X + 10f, _level.Goal.Y, 34f, 26f);
             }
 
             foreach (var en in _level.Enemies)
@@ -916,12 +1066,24 @@ namespace WindowsFormsApp1
 
             if (!(_invulnTimer > 0f && ((int)(_invulnTimer * 16f) % 2 == 0)))
             {
-                float leg = (_onGround && Math.Abs(_vx) > 0.2f) ? (float)Math.Sin(_animTimer * 18f) * 5f : 0f;
-                Brush body = _dashTimer > 0f ? Brushes.Cyan : (_starTimer > 0f ? (((int)(_starTimer * 14f) % 2 == 0) ? Brushes.Gold : Brushes.OrangeRed) : Brushes.DodgerBlue);
-                g.FillRectangle(body, _px, _py, Pw, Ph - 6f);
-                g.FillRectangle(Brushes.Navy, _px + 4f + leg, _py + Ph - 8f, 10f, 8f);
-                g.FillRectangle(Brushes.Navy, _px + Pw - 14f - leg, _py + Ph - 8f, 10f, 8f);
-                g.FillRectangle(Brushes.White, _facing > 0 ? _px + Pw - 11f : _px + 3f, _py + 8f, 8f, 8f);
+                Color accent = _fortifyTimer > 0f
+                    ? Color.LimeGreen
+                    : (_hasShield ? Color.Cyan : (_starTimer > 0f ? Color.Gold : (_dashTimer > 0f ? Color.Aqua : Color.Turquoise)));
+
+                HeroRenderer.Draw(
+                    g,
+                    _px,
+                    _py,
+                    _facing,
+                    _vx,
+                    _vy,
+                    _onGround,
+                    _dashTimer > 0f,
+                    _wallSlideSide != 0,
+                    _animTimer,
+                    accent
+                );
+
                 if (_hasShield) g.DrawEllipse(_shieldPen, _px - 6f, _py - 6f, Pw + 12f, Ph + 12f);
                 if (_fortifyTimer > 0f) g.DrawRectangle(_fortifyPen, _px - 3f, _py - 3f, Pw + 6f, Ph + 6f);
             }
@@ -938,13 +1100,13 @@ namespace WindowsFormsApp1
             g.Restore(worldState);
 
             float progress = Math.Max(0f, Math.Min(1f, _px / Math.Max(1f, _level.Goal.X)));
-            g.FillRectangle(Brushes.DimGray, 200f, 10f, 400f, 8f);
-            g.FillRectangle(Brushes.LimeGreen, 200f, 10f, 400f * progress, 8f);
+            g.FillRectangle(Brushes.Black, 200f, 10f, 400f, 8f);
+            g.FillRectangle(Brushes.Turquoise, 200f, 10f, 400f * progress, 8f);
 
             DrawHpBar(g, 14f, 24f, 160f, 22f, _hp, _rallyHp, MaxHp);
             string buffs = (_hasShield ? $" [ЩИТ {_shieldTimer:0.0}s]" : "") + (_fortifyTimer > 0f ? $" [СТОЙКОСТЬ {_fortifyTimer:0.0}s]" : "") + (_starTimer > 0f ? $" [ЗВЕЗДА {_starTimer:0.0}s]" : "");
             string comboText = _comboCount > 1 ? $"  x{_comboCount}" : "";
-            g.DrawString($"L{_currentLevel}/{MaxLevels}  Очки: {_score}{comboText}  Броня:-{GameProgress.ArmorRank * 12}%{buffs}", _hudFont, Brushes.White, 184f, 24f);
+            g.DrawString($"L{_currentLevel}/{MaxLevels}  Очки: {_score}{comboText}  Броня:-{GameProgress.ArmorRank * 12}%{buffs}", _hudFont, _hudTextBrush, 184f, 24f);
             g.DrawString($"Монеты: {GameProgress.Coins}  [J/X/ЛКМ] Удар  [1] ➕x{GameProgress.ExtraHearts}  [2] 🛡️x{GameProgress.ShieldCharges}  [3] 🔰x{GameProgress.FortifyCharges}  [F] 🔥x{GameProgress.FireballCharges}", _smallFont, Brushes.Gold, 14f, 52f);
 
             if (_level.HasBoss && _level.BossHp > 0)
@@ -959,20 +1121,18 @@ namespace WindowsFormsApp1
             {
                 g.FillRectangle(_overlayBrush, 0, 0, VirtualWidth, VirtualHeight);
                 g.DrawString("GAME OVER", _titleFont, Brushes.Yellow, 295f, 210f);
-                g.DrawString("R — Рестарт   |   M — В меню", _hudFont, Brushes.White, 250f, 270f);
+                g.DrawString("R — Рестарт   |   M — В меню", _hudFont, _hudTextBrush, 250f, 270f);
             }
             else if (_won)
             {
                 g.FillRectangle(_overlayBrush, 0, 0, VirtualWidth, VirtualHeight);
                 g.DrawString(_campaignFinished ? "БОСС ПОВЕРЖЕН! ИГРА ПРОЙДЕНА!" : $"УРОВЕНЬ {_currentLevel} ПРОЙДЕН!", _titleFont, Brushes.Lime, _campaignFinished ? 115f : 220f, 195f);
                 g.DrawString($"Счёт: {_score}   Звёзды: {_secretCoins}/{_totalSecrets}", _hudFont, Brushes.Gold, 275f, 250f);
-                g.DrawString(_campaignFinished ? "R — Заново   |   M — В меню" : "N — Дальше   |   R — Рестарт   |   M — В меню", _hudFont, Brushes.White, 185f, 295f);
+                g.DrawString(_campaignFinished ? "R — Заново   |   M — В меню" : "N — Дальше   |   R — Рестарт   |   M — В меню", _hudFont, _hudTextBrush, 185f, 295f);
             }
             else if (_paused)
             {
-                g.FillRectangle(_overlayBrush, 0, 0, VirtualWidth, VirtualHeight);
-                g.DrawString("ПАУЗА", _titleFont, Brushes.White, 335f, 175f);
-                g.DrawString("Enter / Space — Продолжить\nJ / X / ЛКМ — Удар и парирование   |   E — Рывок\n1 / 2 / 3 / F — Аптечка, Щит, Стойкость, Выстрел\nR — Рестарт   |   M — В меню уровней", _hudFont, Brushes.Cyan, 175f, 238f);
+                DrawPauseOverlay(g);
             }
 
             g.Restore(rootState);
@@ -982,8 +1142,22 @@ namespace WindowsFormsApp1
         {
             base.OnKeyDown(e);
             if (e.KeyCode == Keys.F11) { ToggleFullscreen(); e.Handled = true; return; }
-            if (e.KeyCode == Keys.Escape && !_gameOver && !_won) { _paused = !_paused; _left = _right = _jumpHeld = false; _lastFrameSeconds = _stopwatch.Elapsed.TotalSeconds; Invalidate(); return; }
-            if (_paused) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) { _paused = false; _lastFrameSeconds = _stopwatch.Elapsed.TotalSeconds; } else if (e.KeyCode == Keys.R) ResetLevel(_currentLevel); else if (e.KeyCode == Keys.M) Close(); return; }
+            if (e.KeyCode == Keys.Escape && !_gameOver && !_won)
+            {
+                _paused = !_paused;
+                _left = _right = _jumpHeld = false;
+                if (!_paused) Cursor = Cursors.Default;
+                _lastFrameSeconds = _stopwatch.Elapsed.TotalSeconds;
+                Invalidate();
+                return;
+            }
+            if (_paused)
+            {
+                if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) { _paused = false; Cursor = Cursors.Default; _lastFrameSeconds = _stopwatch.Elapsed.TotalSeconds; }
+                else if (e.KeyCode == Keys.R) ResetLevel(_currentLevel);
+                else if (e.KeyCode == Keys.M) { _closingFromUi = true; Close(); }
+                return;
+            }
             if (e.KeyCode == Keys.A || e.KeyCode == Keys.Left) _left = true;
             if (e.KeyCode == Keys.D || e.KeyCode == Keys.Right) _right = true;
             if (e.KeyCode == Keys.E) TryDash();
@@ -1013,12 +1187,12 @@ namespace WindowsFormsApp1
                     Life = 2.2f,
                     FromBoss = false
                 });
-                GameAudio.PlayDash();
+                PlaySound(GameAudio.PlayDash);
             }
             if (e.KeyCode == Keys.Space && !_jumpHeld && !_gameOver && !_won) { _jumpBufferTimer = 0.12f; TryJump(); }
             if (e.KeyCode == Keys.R) ResetLevel(_currentLevel);
             if (e.KeyCode == Keys.N && _won && _currentLevel < MaxLevels) ResetLevel(_currentLevel + 1);
-            if (e.KeyCode == Keys.M) Close();
+            if (e.KeyCode == Keys.M) { _closingFromUi = true; Close(); }
         }
 
         protected override void OnKeyUp(KeyEventArgs e)
@@ -1031,9 +1205,11 @@ namespace WindowsFormsApp1
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            _timer.Stop(); _timer.Dispose(); _stopwatch.Stop(); _bgCache?.Dispose();
-            _hudFont.Dispose(); _smallFont.Dispose(); _titleFont.Dispose(); _starPen.Dispose(); _shieldPen.Dispose(); _fortifyPen.Dispose(); _qBorderPen.Dispose(); _slashPen.Dispose();
-            _overlayBrush.Dispose(); _hillBackBrush.Dispose(); _hillFrontBrush.Dispose(); _particleBrush.Dispose();
+            _timer.Stop(); _timer.Dispose(); _stopwatch.Stop(); _castleBg?.Dispose();
+            _hudFont.Dispose(); _smallFont.Dispose(); _titleFont.Dispose(); _pauseBtnFont.Dispose();
+            _starPen.Dispose(); _shieldPen.Dispose(); _fortifyPen.Dispose(); _qBorderPen.Dispose(); _slashPen.Dispose();
+            _stoneOutlinePen.Dispose(); _mossTrimPen.Dispose(); _pauseGlowPen.Dispose(); _pauseBorderPen.Dispose();
+            _overlayBrush.Dispose(); _stoneBodyBrush.Dispose(); _stoneTopBrush.Dispose(); _hudTextBrush.Dispose(); _particleBrush.Dispose();
             base.OnFormClosed(e);
         }
     }

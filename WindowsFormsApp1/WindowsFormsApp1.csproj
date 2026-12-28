@@ -46,6 +46,10 @@
     <Reference Include="System.Xml" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="CastleBackground.cs" />
+    <Compile Include="CastleTileRenderer.cs" />
+    <Compile Include="CombatSystem.cs" />
+    <Compile Include="DeadCellsLevelGenerator.cs" />
     <Compile Include="Form1.cs">
       <SubType>Form</SubType>
     </Compile>
@@ -53,7 +57,12 @@
       <DependentUpon>Form1.cs</DependentUpon>
     </Compile>
     <Compile Include="GameAudio.cs" />
+    <Compile Include="GameHostForm.cs">
+      <SubType>Form</SubType>
+    </Compile>
     <Compile Include="GameProgress.cs" />
+    <Compile Include="GameSettings.cs" />
+    <Compile Include="HeroRenderer.cs" />
     <Compile Include="LevelData.cs" />
     <Compile Include="LevelSelectForm.cs">
       <SubType>Form</SubType>
@@ -75,8 +84,14 @@
     <EmbeddedResource Include="Form1.resx">
       <DependentUpon>Form1.cs</DependentUpon>
     </EmbeddedResource>
+    <EmbeddedResource Include="GameHostForm.resx">
+      <DependentUpon>GameHostForm.cs</DependentUpon>
+    </EmbeddedResource>
     <EmbeddedResource Include="LevelSelectForm.resx">
       <DependentUpon>LevelSelectForm.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="MainMenuForm.resx">
+      <DependentUpon>MainMenuForm.cs</DependentUpon>
     </EmbeddedResource>
     <EmbeddedResource Include="Properties\Resources.resx">
       <Generator>ResXFileCodeGenerator</Generator>
@@ -87,6 +102,12 @@
       <AutoGen>True</AutoGen>
       <DependentUpon>Resources.resx</DependentUpon>
     </Compile>
+    <EmbeddedResource Include="ShopForm.resx">
+      <DependentUpon>ShopForm.cs</DependentUpon>
+    </EmbeddedResource>
+    <EmbeddedResource Include="WorldMapForm.resx">
+      <DependentUpon>WorldMapForm.cs</DependentUpon>
+    </EmbeddedResource>
     <None Include="Properties\Settings.settings">
       <Generator>SettingsSingleFileGenerator</Generator>
       <LastGenOutput>Settings.Designer.cs</LastGenOutput>
