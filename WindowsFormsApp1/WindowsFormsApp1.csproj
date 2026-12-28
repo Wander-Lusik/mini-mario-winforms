@@ -70,6 +70,7 @@
     <Compile Include="LevelSelectForm.Designer.cs">
       <DependentUpon>LevelSelectForm.cs</DependentUpon>
     </Compile>
+    <Compile Include="LobbyTopDownRenderer.cs" />
     <Compile Include="MainMenuForm.cs">
       <SubType>Form</SubType>
     </Compile>

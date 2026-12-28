@@ -13,6 +13,7 @@ namespace WindowsFormsApp1
         {
             Menu,
             LevelSelect,
+            Lobby,
             Playing
         }
 
@@ -71,6 +72,11 @@ namespace WindowsFormsApp1
         private const float VirtualH = 600f;
         private const float GameVirtualW = 800f;
         private const float GameVirtualH = 600f;
+        private const int LobbyPixelW = 400;
+        private const int LobbyPixelH = 300;
+        private const float LobbyPw = 18f;
+        private const float LobbyPh = 22f;
+
         private const int MaxLevels = GameProgress.MaxLevels;
         private const int MaxHp = 100;
         private const float Pw = 34f, Ph = 42f;
@@ -99,6 +105,15 @@ namespace WindowsFormsApp1
         private readonly List<ActionSign> _levelActions = new List<ActionSign>();
         private readonly List<PauseButton> _pauseButtons = new List<PauseButton>();
         private readonly List<EndButton> _endButtons = new List<EndButton>();
+
+        // Топ-даун лобби (Soul Knight style)
+        private readonly LobbyTopDownRenderer _lobbyRenderer = new LobbyTopDownRenderer();
+        private bool _up, _down;
+        private int _lobbyFacingY = 1;
+        private float _lobbyDummyHurtTimer;
+        private int _lobbyDummyHits;
+        private string _lobbyPrompt = "";
+        private int _lobbyInteractId; // 0=none, 1=shop, 2=map, 3=portal
 
         // Состояние боя
         private LevelDefinition _level;
@@ -235,6 +250,8 @@ namespace WindowsFormsApp1
                 return;
             }
 
+            _left = _right = _up = _down = _jumpHeld = false;
+            _lastTime = _sw.Elapsed.TotalSeconds;
             RefreshLevelTiles();
             Invalidate();
         }
@@ -252,7 +269,7 @@ namespace WindowsFormsApp1
         {
             _mode = mode;
             _paused = false;
-            _left = _right = _jumpHeld = false;
+            _left = _right = _up = _down = _jumpHeld = false;
             Cursor = Cursors.Default;
             if (mode == ScreenMode.Menu)
             {
@@ -267,6 +284,29 @@ namespace WindowsFormsApp1
             Invalidate();
         }
 
+        private void EnterLobby()
+        {
+            SetBackgroundTheme(1);
+            _particles.Clear();
+            _px = 192f;
+            _py = 180f;
+            _vx = _vy = _cameraX = 0f;
+            _dashTimer = _dashCooldown = _attackTimer = _attackCooldown = _parryWindowTimer = 0f;
+            _coyoteTimer = _jumpBufferTimer = _wallJumpLockTimer = 0f;
+            _lobbyDummyHurtTimer = 0f;
+            _lobbyPrompt = "";
+            _lobbyInteractId = 0;
+            _lobbyFacingY = 1;
+            _onGround = true;
+            _left = _right = _up = _down = _jumpHeld = false;
+            _paused = _gameOver = _won = false;
+            _facing = 1;
+            _mode = ScreenMode.Lobby;
+            _lastTime = _sw.Elapsed.TotalSeconds;
+            Cursor = Cursors.Default;
+            Invalidate();
+        }
+
         private void BuildMainMenu()
         {
             _inSettings = false;
@@ -276,7 +316,7 @@ namespace WindowsFormsApp1
             float gap = 82f;
 
             AddMenuSign("МЕНЮ", true, startY + gap * 0, null);
-            AddMenuSign("ИГРАТЬ", false, startY + gap * 1, () => StartLevel(1));
+            AddMenuSign("ИГРАТЬ", false, startY + gap * 1, EnterLobby);
             AddMenuSign("УРОВНИ", false, startY + gap * 2, () => SwitchMode(ScreenMode.LevelSelect));
             AddMenuSign("НАСТРОЙКИ", false, startY + gap * 3, BuildSettingsMenu);
             AddMenuSign("ВЫХОД", false, startY + gap * 4, ExitApp);
@@ -385,8 +425,8 @@ namespace WindowsFormsApp1
             float w = 296f, h = 50f, x = (GameVirtualW - w) * 0.5f, startY = 205f, gap = 14f;
             _pauseButtons.Add(new PauseButton { Text = "ПРОДОЛЖИТЬ", Rect = new RectangleF(x, startY + 0 * (h + gap), w, h), OnClick = () => { _paused = false; _lastTime = _sw.Elapsed.TotalSeconds; Cursor = Cursors.Default; } });
             _pauseButtons.Add(new PauseButton { Text = "РЕСТАРТ", Rect = new RectangleF(x, startY + 1 * (h + gap), w, h), OnClick = () => { StartLevel(_currentLevel); Cursor = Cursors.Default; } });
-            _pauseButtons.Add(new PauseButton { Text = "УРОВНИ", Rect = new RectangleF(x, startY + 2 * (h + gap), w, h), OnClick = () => SwitchMode(ScreenMode.LevelSelect) });
-            _pauseButtons.Add(new PauseButton { Text = "ВЫХОД", Rect = new RectangleF(x, startY + 3 * (h + gap), w, h), OnClick = () => SwitchMode(ScreenMode.Menu) });
+            _pauseButtons.Add(new PauseButton { Text = "В ЛОББИ", Rect = new RectangleF(x, startY + 2 * (h + gap), w, h), OnClick = EnterLobby });
+            _pauseButtons.Add(new PauseButton { Text = "В МЕНЮ", Rect = new RectangleF(x, startY + 3 * (h + gap), w, h), OnClick = () => SwitchMode(ScreenMode.Menu) });
         }
 
         private void BuildEndButtons()
@@ -400,11 +440,11 @@ namespace WindowsFormsApp1
                 OnClick = () =>
                 {
                     if (_won && !_campaignFinished && _currentLevel < MaxLevels) StartLevel(_currentLevel + 1);
-                    else SwitchMode(ScreenMode.LevelSelect);
+                    else EnterLobby();
                 }
             });
             _endButtons.Add(new EndButton { Text = "РЕСТАРТ", Rect = new RectangleF(x, startY + 1 * (h + gap), w, h), OnClick = () => StartLevel(_currentLevel) });
-            _endButtons.Add(new EndButton { Text = "УРОВНИ", Rect = new RectangleF(x, startY + 2 * (h + gap), w, h), OnClick = () => SwitchMode(ScreenMode.LevelSelect) });
+            _endButtons.Add(new EndButton { Text = "В ЛОББИ", Rect = new RectangleF(x, startY + 2 * (h + gap), w, h), OnClick = EnterLobby });
             _endButtons.Add(new EndButton { Text = "В МЕНЮ", Rect = new RectangleF(x, startY + 3 * (h + gap), w, h), OnClick = () => SwitchMode(ScreenMode.Menu) });
         }
 
@@ -580,12 +620,126 @@ namespace WindowsFormsApp1
                     t.Tilt += t.TiltVel * dt;
                 }
             }
+            else if (_mode == ScreenMode.Lobby)
+            {
+                UpdateLobby(dt);
+            }
             else
             {
                 UpdatePlaying(dt);
             }
 
             Invalidate();
+        }
+
+        private void UpdateLobby(float dt)
+        {
+            for (int i = _particles.Count - 1; i >= 0; i--)
+            {
+                var pt = _particles[i];
+                pt.Life -= dt;
+                if (pt.Life <= 0f) { _particles.RemoveAt(i); continue; }
+                pt.Vy += 0.25f * dt * 60f;
+                pt.X += pt.Vx * dt * 60f;
+                pt.Y += pt.Vy * dt * 60f;
+                _particles[i] = pt;
+            }
+
+            if (_shakeTimer > 0f) _shakeTimer = Math.Max(0f, _shakeTimer - dt);
+            if (_attackTimer > 0f) _attackTimer = Math.Max(0f, _attackTimer - dt);
+            if (_attackCooldown > 0f) _attackCooldown = Math.Max(0f, _attackCooldown - dt);
+            if (_parryWindowTimer > 0f) _parryWindowTimer = Math.Max(0f, _parryWindowTimer - dt);
+            if (_dashCooldown > 0f) _dashCooldown = Math.Max(0f, _dashCooldown - dt);
+            if (_lobbyDummyHurtTimer > 0f) _lobbyDummyHurtTimer = Math.Max(0f, _lobbyDummyHurtTimer - dt);
+
+            float step = dt * 60f;
+            int dx = (_right ? 1 : 0) - (_left ? 1 : 0);
+            int dy = (_down ? 1 : 0) - (_up ? 1 : 0);
+
+            if (dx != 0) _facing = dx;
+            if (dy != 0) _lobbyFacingY = dy;
+
+            if (_dashTimer > 0f)
+            {
+                _dashTimer = Math.Max(0f, _dashTimer - dt);
+                float dashSpeed = 6.2f;
+                float norm = (dx != 0 && dy != 0) ? 0.7071f : 1f;
+                _vx = (_dashDir != 0 ? _dashDir : _facing) * dashSpeed * norm;
+                _vy = dy * dashSpeed * norm;
+            }
+            else
+            {
+                float speed = 2.6f;
+                float norm = (dx != 0 && dy != 0) ? 0.7071f : 1f;
+                _vx = dx * speed * norm;
+                _vy = dy * speed * norm;
+            }
+
+            _px += _vx * step;
+            _py += _vy * step;
+            _lobbyRenderer.ClampPosition(ref _px, ref _py, LobbyPw, LobbyPh);
+
+            _lobbyInteractId = _lobbyRenderer.DetectInteractZone(_px, _py, LobbyPw, LobbyPh);
+            switch (_lobbyInteractId)
+            {
+                case 1:
+                    _lobbyPrompt = "[F / Enter] SHOP";
+                    break;
+                case 2:
+                    _lobbyPrompt = "[F / Enter] MAP";
+                    break;
+                case 3:
+                    _lobbyPrompt = $"[F / Enter] RUN LV.{GameProgress.UnlockedLevel}";
+                    break;
+                default:
+                    _lobbyPrompt = "";
+                    break;
+            }
+        }
+
+        private void TryLobbyDummySlash()
+        {
+            if (_attackCooldown > 0f) return;
+            _attackTimer = AttackDuration;
+            _attackCooldown = AttackCooldownDuration;
+            _parryWindowTimer = 0.14f;
+
+            var slash = new RectangleF(
+                _facing > 0 ? _px + LobbyPw : _px - 22f,
+                _py - 4f,
+                22f,
+                LobbyPh + 8f);
+
+            if (slash.IntersectsWith(_lobbyRenderer.DummyZone))
+            {
+                _lobbyDummyHurtTimer = 0.18f;
+                _lobbyDummyHits++;
+                TriggerShake(0.06f, 3.5f);
+                PlaySound(GameAudio.PlayHit);
+            }
+            else
+            {
+                PlaySound(GameAudio.PlayDash);
+            }
+        }
+
+        private void TryLobbyInteract()
+        {
+            if (_lobbyInteractId == 1)
+            {
+                PlaySound(GameAudio.PlayCoin);
+                OpenChildMatchingMode(new ShopForm());
+            }
+            else if (_lobbyInteractId == 2)
+            {
+                PlaySound(GameAudio.PlayCoin);
+                OpenChildMatchingMode(new WorldMapForm());
+            }
+            else if (_lobbyInteractId == 3)
+            {
+                PlaySound(GameAudio.PlayCoin);
+                StartLevel(GameProgress.UnlockedLevel);
+            }
         }
 
         private void UpdatePlaying(float dt)
@@ -987,6 +1141,10 @@ namespace WindowsFormsApp1
                 for (int i = 0; i < _levelActions.Count; i++) { var a = _levelActions[i]; a.Hovered = a.Rect.Contains(pt); if (a.Hovered) hover = true; }
                 Cursor = hover ? Cursors.Hand : Cursors.Default;
             }
+            else if (_mode == ScreenMode.Lobby)
+            {
+                Cursor = Cursors.Default;
+            }
             else if (_paused && !_gameOver && !_won)
             {
                 PointF pt = ScreenToVirtual(e.Location, GameVirtualW, GameVirtualH);
@@ -1036,6 +1194,10 @@ namespace WindowsFormsApp1
                     if (a.Rect.Contains(pt)) { PlaySound(GameAudio.PlayCoin); a.OnClick?.Invoke(); return; }
                 }
             }
+            else if (_mode == ScreenMode.Lobby)
+            {
+                TryLobbyDummySlash();
+            }
             else
             {
                 if (_paused && !_gameOver && !_won)
@@ -1074,9 +1236,23 @@ namespace WindowsFormsApp1
             if (e.KeyCode == Keys.F11) { ApplyFullscreenState(!GameSettings.Fullscreen); return; }
             if (_mode == ScreenMode.Menu) { if (e.KeyCode == Keys.Escape) { if (_inSettings) BuildMainMenu(); else ExitApp(); } return; }
             if (_mode == ScreenMode.LevelSelect) { if (e.KeyCode == Keys.Escape) SwitchMode(ScreenMode.Menu); return; }
+
+            if (_mode == ScreenMode.Lobby)
+            {
+                if (e.KeyCode == Keys.Escape) { SwitchMode(ScreenMode.Menu); return; }
+                if (e.KeyCode == Keys.A || e.KeyCode == Keys.Left) _left = true;
+                if (e.KeyCode == Keys.D || e.KeyCode == Keys.Right) _right = true;
+                if (e.KeyCode == Keys.W || e.KeyCode == Keys.Up) _up = true;
+                if (e.KeyCode == Keys.S || e.KeyCode == Keys.Down) _down = true;
+                if (e.KeyCode == Keys.E) TryDash();
+                if (e.KeyCode == Keys.J || e.KeyCode == Keys.X) TryLobbyDummySlash();
+                if (e.KeyCode == Keys.F || e.KeyCode == Keys.Enter) TryLobbyInteract();
+                return;
+            }
+
             if (_gameOver || _won) return;
 
-            if (e.KeyCode == Keys.Escape) { _paused = !_paused; _left = _right = _jumpHeld = false; Cursor = Cursors.Default; _lastTime = _sw.Elapsed.TotalSeconds; return; }
+            if (e.KeyCode == Keys.Escape) { _paused = !_paused; _left = _right = _up = _down = _jumpHeld = false; Cursor = Cursors.Default; _lastTime = _sw.Elapsed.TotalSeconds; return; }
             if (_paused) { if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) { _paused = false; _lastTime = _sw.Elapsed.TotalSeconds; } return; }
             if (e.KeyCode == Keys.A || e.KeyCode == Keys.Left) _left = true;
             if (e.KeyCode == Keys.D || e.KeyCode == Keys.Right) _right = true;
@@ -1106,6 +1282,8 @@ namespace WindowsFormsApp1
             base.OnKeyUp(e);
             if (e.KeyCode == Keys.A || e.KeyCode == Keys.Left) _left = false;
             if (e.KeyCode == Keys.D || e.KeyCode == Keys.Right) _right = false;
+            if (e.KeyCode == Keys.W || e.KeyCode == Keys.Up) _up = false;
+            if (e.KeyCode == Keys.S || e.KeyCode == Keys.Down) _down = false;
             if (e.KeyCode == Keys.Space) _jumpHeld = false;
         }
 
@@ -1116,6 +1294,7 @@ namespace WindowsFormsApp1
 
             if (_mode == ScreenMode.Menu) DrawMenu(g);
             else if (_mode == ScreenMode.LevelSelect) DrawLevelSelect(g);
+            else if (_mode == ScreenMode.Lobby) DrawLobby(g);
             else DrawPlaying(g);
         }
 
@@ -1184,7 +1363,6 @@ namespace WindowsFormsApp1
                 DrawWoodPanel(g, r, t.Hovered && t.Unlocked, 1f);
                 string txt = $"Уровень {t.Level}";
                 var sz = g.MeasureString(txt, _tileTitleFont);
-               
 
                 using (var br = new SolidBrush(t.Unlocked ? (t.Hovered ? Color.FromArgb(100, 255, 225) : Color.FromArgb(230, 218, 195)) : Color.Gray))
                     g.DrawString(txt, _tileTitleFont, br, r.X + (r.Width - sz.Width) * 0.5f, r.Y + 22f);
@@ -1202,6 +1380,31 @@ namespace WindowsFormsApp1
                 DrawSignBoard(g, a.Rect, a.Text, _btnFont, a.Hovered ? Color.FromArgb(100, 255, 225) : a.TextColor, a.Hovered, 0f);
             }
             g.Restore(st);
+        }
+
+        private void DrawLobby(Graphics g)
+        {
+            var vp = GetViewportRect(LobbyPixelW, LobbyPixelH);
+            float sx = _shakeTimer > 0f ? (float)(_rng.NextDouble() * 2 - 1) * _shakeMagnitude * 0.4f : 0f;
+            float sy = _shakeTimer > 0f ? (float)(_rng.NextDouble() * 2 - 1) * _shakeMagnitude * 0.4f : 0f;
+            var shakenVp = new RectangleF(vp.X + sx, vp.Y + sy, vp.Width, vp.Height);
+
+            _lobbyRenderer.Draw(
+                g,
+                shakenVp,
+                _px,
+                _py,
+                _facing,
+                _lobbyFacingY,
+                _animTime,
+                _lobbyInteractId,
+                _lobbyDummyHits,
+                _lobbyDummyHurtTimer,
+                _attackTimer > 0f,
+                GameProgress.UnlockedLevel,
+                MaxLevels,
+                GameProgress.Coins,
+                _lobbyPrompt);
         }
 
         private void DrawPlaying(Graphics g)
@@ -1649,7 +1852,7 @@ namespace WindowsFormsApp1
 
         protected override void OnFormClosed(FormClosedEventArgs e)
         {
-            _timer.Stop(); _timer.Dispose(); _sw.Stop(); _bg?.Dispose();
+            _timer.Stop(); _timer.Dispose(); _sw.Stop(); _bg?.Dispose(); _lobbyRenderer.Dispose();
             _menuTitleFont.Dispose(); _menuBtnFont.Dispose(); _headerFont.Dispose(); _tileTitleFont.Dispose();
             _tileInfoFont.Dispose(); _btnFont.Dispose(); _hudFont.Dispose(); _smallFont.Dispose(); _titleFont.Dispose();
             _shieldPen.Dispose(); _fortifyPen.Dispose(); _qBorderPen.Dispose(); _slashPen.Dispose();
