@@ -317,9 +317,8 @@ namespace WindowsFormsApp1
 
             AddMenuSign("МЕНЮ", true, startY + gap * 0, null);
             AddMenuSign("ИГРАТЬ", false, startY + gap * 1, EnterLobby);
-            AddMenuSign("УРОВНИ", false, startY + gap * 2, () => SwitchMode(ScreenMode.LevelSelect));
-            AddMenuSign("НАСТРОЙКИ", false, startY + gap * 3, BuildSettingsMenu);
-            AddMenuSign("ВЫХОД", false, startY + gap * 4, ExitApp);
+            AddMenuSign("НАСТРОЙКИ", false, startY + gap * 2, BuildSettingsMenu);
+            AddMenuSign("ВЫХОД", false, startY + gap * 3, ExitApp);
         }
 
         private void BuildSettingsMenu()
@@ -496,6 +495,24 @@ namespace WindowsFormsApp1
             float vw = vwBase * scale;
             float vh = vhBase * scale;
             return new RectangleF((cw - vw) * 0.5f, (ch - vh) * 0.5f, vw, vh);
+        }
+
+        private void InitializeComponent()
+        {
+            this.SuspendLayout();
+            // 
+            // GameHostForm
+            // 
+            this.ClientSize = new System.Drawing.Size(282, 253);
+            this.Name = "GameHostForm";
+            this.Load += new System.EventHandler(this.GameHostForm_Load);
+            this.ResumeLayout(false);
+
+        }
+
+        private void GameHostForm_Load(object sender, EventArgs e)
+        {
+
         }
 
         private PointF ScreenToVirtual(Point p, float vwBase, float vhBase)
@@ -1394,6 +1411,8 @@ namespace WindowsFormsApp1
                 shakenVp,
                 _px,
                 _py,
+                _vx,
+                _vy,
                 _facing,
                 _lobbyFacingY,
                 _animTime,
@@ -1406,6 +1425,7 @@ namespace WindowsFormsApp1
                 GameProgress.Coins,
                 _lobbyPrompt);
         }
+
 
         private void DrawPlaying(Graphics g)
         {
